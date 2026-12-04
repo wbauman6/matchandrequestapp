@@ -23,8 +23,10 @@ import { DECLINE_REASONS } from "../lib/nextAction.js";
  * A new match arriving later takes the request back off this page on its own.
  *
  * This is a handoff of WORK, not of the customer. The salesperson still owns
- * the relationship. When the appraiser spots a piece that might fit they
- * suggest it; nothing is appraised until the salesperson says yes.
+ * the relationship. The appraiser shows a possible piece to the salesperson in
+ * person, then records the answer here in one step: "wants it appraised"
+ * (goes to Ready to appraise) or "not a fit" (kept, so the same piece is not
+ * shown twice). Nothing is asked of the salesperson in the app.
  */
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
@@ -87,8 +89,6 @@ export const loader = async ({ request }) => {
       declinedCount: mine.length,
       reasons: Object.entries(reasonCounts).map(([k, n]) => ({ label: DECLINE_REASONS[k] || k, n })),
       declinedTitles: mine.slice(0, 3).map((d) => ({ title: d.productTitle, price: d.productPrice })),
-      // Suggestions the appraiser already made that sales has not answered.
-      waitingOnSales: r.estateSuggestions.filter((e) => e.status === "suggested"),
       turnedDown: pastSuggestions.filter((p) => p.requestId === r.id).map((p) => p.location),
     };
   });
@@ -122,25 +122,21 @@ export const action = async ({ request }) => {
   const data = await request.formData();
   const act = data.get("_action");
 
-  // Put an estate piece forward for a request. The request is looked up in
-  // THIS shop first, so a tampered form cannot attach a suggestion to another
-  // store's request.
-  if (act === "suggest") {
+  // The appraiser showed a piece to the salesperson in person and records the
+  // answer. "approved" goes straight to Ready to appraise; "declined" is kept
+  // so the same piece is not shown again. The request is looked up in THIS
+  // shop first, so a tampered form cannot attach a record to another store.
+  if (act === "record") {
     const requestId = String(data.get("requestId") || "");
+    const outcome = String(data.get("outcome") || "");
+    if (outcome !== "approved" && outcome !== "declined") return { error: "Unknown answer." };
     const location = String(data.get("location") || "").trim().slice(0, 200);
     const note = String(data.get("note") || "").trim().slice(0, 500) || null;
-    if (!location) return { error: "Say where the piece is, so sales can find it." };
+    if (!location) return { error: "Say which piece it was, so it can be found again." };
     const req = await prisma.request.findFirst({ where: { id: requestId, shop }, select: { id: true } });
     if (!req) return { error: "That request no longer exists." };
-    await prisma.estateSuggestion.create({ data: { shop, requestId, location, note } });
-    return { ok: true };
-  }
-
-  // Take back a suggestion sales has not answered yet.
-  if (act === "withdraw") {
-    await prisma.estateSuggestion.updateMany({
-      where: { id: String(data.get("id") || ""), shop, status: "suggested" },
-      data: { status: "withdrawn" },
+    await prisma.estateSuggestion.create({
+      data: { shop, requestId, location, note, status: outcome, decidedAt: new Date(), decidedBy: "Appraiser" },
     });
     return { ok: true };
   }
@@ -170,8 +166,8 @@ export default function AppraiserPage() {
     <s-page heading="Appraiser">
       <s-section heading="Ready to appraise">
         <p style={hint}>
-          Estate pieces a salesperson has looked at and said <strong>yes</strong> to. These are
-          the ones worth doing ahead of the rest of the backlog — a customer is waiting.
+          Estate pieces a salesperson has seen and wants appraised. Do these ahead of the
+          rest of the backlog — a customer is waiting.
         </p>
         {approved.length === 0 ? (
           <p style={empty}>Nothing approved yet.</p>
@@ -190,8 +186,7 @@ export default function AppraiserPage() {
                     — {a.lookingFor}
                   </div>
                   <div style={sub}>
-                    Approved by {a.decidedBy || a.salespersonName}. Tell {a.salespersonName} when
-                    it is ready.
+                    Tell {a.salespersonName} when it is ready.
                   </div>
                 </div>
                 <Form method="post">
@@ -209,10 +204,9 @@ export default function AppraiserPage() {
 
       <s-section heading={`Customers waiting — check estate stock (${rows.length})`}>
         <p style={hint}>
-          Each of these customers was shown what we have listed, and{" "}
-          <strong>the salesperson said none of it was right</strong>. If a piece in the estate
-          backlog could fit, suggest it. <strong>Suggesting is not appraising</strong> — the
-          salesperson looks first and says yes or no. Longest-waiting customer first.
+          The salesperson turned down everything we have listed for these customers. If a
+          piece in the estate backlog could fit, show it to the salesperson, then record
+          their answer here. Longest-waiting customer first.
         </p>
         {rows.length === 0 ? (
           <p style={empty}>
@@ -271,48 +265,35 @@ export default function AppraiserPage() {
                   </div>
                 )}
 
-                {r.waitingOnSales.map((e) => (
-                  <div key={e.id} style={waitingBox}>
-                    <div style={{ flex: 1 }}>
-                      <strong>Waiting for {r.salespersonName} to look:</strong> {e.location}
-                      {e.note ? ` — ${e.note}` : ""}
-                    </div>
-                    <Form method="post">
-                      <input type="hidden" name="_action" value="withdraw" />
-                      <input type="hidden" name="id" value={e.id} />
-                      <button type="submit" disabled={busy} style={plainBtn}>
-                        Take back
-                      </button>
-                    </Form>
-                  </div>
-                ))}
-
                 <Form method="post" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
-                  <input type="hidden" name="_action" value="suggest" />
+                  <input type="hidden" name="_action" value="record" />
                   <input type="hidden" name="requestId" value={r.id} />
                   <label htmlFor={`loc-${r.id}`} style={srOnly}>
-                    Where the piece is
+                    Which piece you showed
                   </label>
                   <input
                     id={`loc-${r.id}`}
                     name="location"
                     required
                     maxLength={200}
-                    placeholder="Found a piece? Say where it is — e.g. Estate tray B, envelope 14"
+                    placeholder="Showed a piece? Which one — e.g. Estate tray B, envelope 14"
                     style={{ ...input, flex: 2, minWidth: 260 }}
                   />
                   <label htmlFor={`note-${r.id}`} style={srOnly}>
-                    Note for the salesperson
+                    Note
                   </label>
                   <input
                     id={`note-${r.id}`}
                     name="note"
                     maxLength={500}
-                    placeholder="Note (optional) — e.g. 2.5mm, heavier than it looks"
+                    placeholder="Note (optional) — e.g. 2.5mm, a little short"
                     style={{ ...input, flex: 2, minWidth: 220 }}
                   />
-                  <button type="submit" disabled={busy} style={primaryBtn}>
-                    Suggest to {r.salespersonName.split(" ")[0]}
+                  <button type="submit" name="outcome" value="approved" disabled={busy} style={primaryBtn}>
+                    {r.salespersonName.split(" ")[0]} wants it — appraise
+                  </button>
+                  <button type="submit" name="outcome" value="declined" disabled={busy} style={plainBtn}>
+                    Not a fit
                   </button>
                 </Form>
               </div>
@@ -352,17 +333,6 @@ const card = {
   padding: 14,
   background: "#fff",
 };
-const waitingBox = {
-  display: "flex",
-  gap: 12,
-  alignItems: "center",
-  marginTop: 10,
-  padding: "8px 12px",
-  borderRadius: 6,
-  background: "#fff5ea",
-  color: "#7a4100",
-  fontSize: 13,
-};
 const input = {
   padding: "8px 12px",
   border: "1px solid #c9cccf",
@@ -384,8 +354,8 @@ const plainBtn = {
   background: "#fff",
   border: "1px solid #c9cccf",
   borderRadius: 6,
-  padding: "5px 12px",
-  fontSize: 12,
+  padding: "9px 18px",
+  fontSize: 14,
   cursor: "pointer",
   color: "#414547",
 };

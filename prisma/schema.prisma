@@ -164,7 +164,8 @@ model Salesperson {
   shop      String
   name      String
   email     String
-  // "admin" sees all requests/matches on POS; "salesperson" sees only their own.
+  // "admin" (manager/owner) sees all requests on POS; "salesperson" sees only
+  // their own; "appraiser" prices estate stock and is never in the rotation.
   role      String   @default("salesperson")
   // Numeric Shopify POS staff-member ID (from the POS Session API), stored as a
   // string. Used to map the pinned iPad staff member to this salesperson, since

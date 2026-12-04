@@ -13,6 +13,15 @@ export const loader = async ({ request }) => {
   return { salespeople };
 };
 
+// The three roles. Anything else from the form becomes a salesperson.
+// "Appraiser" used to be offered here but saved as "salesperson", which could
+// quietly put the appraiser into the request rotation.
+const ROLES = ["salesperson", "appraiser", "admin"];
+const cleanRole = (raw) => {
+  const r = String(raw || "").trim();
+  return ROLES.includes(r) ? r : "salesperson";
+};
+
 export const action = async ({ request }) => {
   const { session } = await authenticate.admin(request);
   const data = await request.formData();
@@ -21,7 +30,7 @@ export const action = async ({ request }) => {
   if (act === "add") {
     const name = String(data.get("name") || "").trim();
     const email = String(data.get("email") || "").trim().toLowerCase();
-    const role = String(data.get("role") || "salesperson") === "admin" ? "admin" : "salesperson";
+    const role = cleanRole(data.get("role"));
     if (!name || !email) {
       return { error: "Name and email are required" };
     }
@@ -42,10 +51,14 @@ export const action = async ({ request }) => {
   }
 
   if (act === "set-role") {
-    const role = String(data.get("role") || "salesperson") === "admin" ? "admin" : "salesperson";
-    await prisma.salesperson.update({
-      where: { id: String(data.get("id")) },
-      data: { role },
+    const role = cleanRole(data.get("role"));
+    // Appraisers and admins don't take customer requests, so moving someone
+    // into either role takes them out of the rotation. (They can be opted back
+    // in below if they also sell.) Moving someone to salesperson leaves their
+    // rotation setting alone.
+    await prisma.salesperson.updateMany({
+      where: { id: String(data.get("id")), shop: session.shop },
+      data: role === "salesperson" ? { role } : { role, inRotation: false },
     });
   }
 

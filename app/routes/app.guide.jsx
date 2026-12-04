@@ -118,8 +118,8 @@ export default function GuidePage() {
         <Bullet>
           If <B>none</B> of the pieces are right and the customer wants an estate piece
           with no designer name, the appraiser sees the request and checks the estate
-          stock that has not been put out yet. If they find something, it comes back to
-          you to look at before anyone appraises it.
+          stock that has not been put out yet. If they find something, they bring it to
+          you to look at, and only appraise it if you want it.
         </Bullet>
         <Bullet>
           Saying not a fit is not rude and nothing is lost — it only affects what you get shown.
@@ -181,8 +181,8 @@ export default function GuidePage() {
         <P>
           <B>Appraiser</B> lists customers who want a piece with no designer name and
           whose salesperson turned down everything we suggested. The appraiser checks
-          the estate backlog for a fit and suggests it; nothing is appraised until the
-          salesperson says yes.
+          the estate backlog for a fit, shows it to the salesperson, and records the
+          answer. Only pieces the salesperson wants go to Ready to appraise.
         </P>
         <P>
           The <B>Problems</B> filter on the Requests page shows anything that failed to
