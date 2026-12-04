@@ -186,7 +186,18 @@ async function runWeeklyDropInner(shop, { force, run, since, startedAt }) {
 
     await prisma.dropRun.update({
       where: { id: run.id },
-      data: { status, coverageThrough, ...audit, failures: failures.length ? failures : undefined, finishedAt: new Date() },
+      data: {
+        status,
+        coverageThrough,
+        ...audit,
+        failures: failures.length ? failures : undefined,
+        // Half-price batch: "New matches" here only counts what was ready at
+        // the end of this run; the rest are written when the batch is collected.
+        note: drained.batched
+          ? `${drained.batched} checks sent at half price — new matches appear when the answers come back (usually within the hour, at the latest the next morning).`
+          : undefined,
+        finishedAt: new Date(),
+      },
     });
 
     if (status !== "ok" && process.env.RESEND_API_KEY) {

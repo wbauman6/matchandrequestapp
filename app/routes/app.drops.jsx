@@ -59,7 +59,9 @@ function RunCard({ r }) {
           <span style={{ background: s.bg, color: s.color, fontWeight: 700, fontSize: 12, padding: "2px 10px", borderRadius: 12 }}>{s.label}</span>
           <span style={{ fontSize: 13, color: "#414547" }}>{when} · {r.trigger}</span>
         </div>
-        {r.note ? <span style={{ fontSize: 12, color: "#d72c0d" }}>{r.note}</span> : null}
+        {r.note ? (
+          <span style={{ fontSize: 12, color: r.status === "failed" ? "#d72c0d" : "#6d7175" }}>{r.note}</span>
+        ) : null}
       </div>
       <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
         <Stat label="Detected" value={r.productsDetected} />

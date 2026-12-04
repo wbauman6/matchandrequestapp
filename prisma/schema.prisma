@@ -264,7 +264,7 @@ model ProductQueue {
   productId String
   payload   Json // shaped product object (title, description, price, image, active…)
   attempts  Int       @default(0)
-  status    String    @default("queued") // queued | failed (gave up after MAX_ATTEMPTS)
+  status    String    @default("queued") // queued | batched (held by an AiBatch) | failed
   claimedAt DateTime? // lease: claims older than 3 min are reclaimable
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -371,4 +371,23 @@ model EstateSuggestion {
 
   @@index([shop, status])
   @@index([requestId])
+}
+
+// Drop/catch-up matching sent through Anthropic's Message Batches API (half
+// price). Submitted on one drain run, collected on a later one.
+model AiBatch {
+  id           String    @id @default(cuid())
+  shop         String
+  anthropicId  String?
+  status       String    @default("submitting") // submitting | submitted | done | failed
+  critical     Boolean   @default(false)
+  items        Json // custom_id -> { requestId, candidates: [...] }
+  rowIds       Json // ProductQueue ids held as "batched" until collected
+  requestCount Int       @default(0)
+  note         String?
+  createdAt    DateTime  @default(now())
+  collectedAt  DateTime?
+  updatedAt    DateTime  @default(now()) @updatedAt
+
+  @@index([shop, status])
 }

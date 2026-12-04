@@ -4,7 +4,7 @@ import { relatedTermsGuidance, normalizeProductTerms } from "./jewelryTerms.js";
 import { trackAiCall, AiBudgetExceededError } from "./aiBudget.server.js";
 
 let client = null;
-function getClient() {
+export function getClient() {
   if (!process.env.ANTHROPIC_API_KEY) return null;
   // maxRetries low: matching no longer fires concurrent bursts, so rate-limit
   // retries would just be wasted spend.
@@ -153,10 +153,19 @@ function parseItemList(raw, key) {
  * can record an error state (and never mistake a transient failure for "0 in
  * stock"). Returns [] only when there's no client/candidates (a real empty).
  */
-export async function reasonMatches({ description, notes, budget, candidates, critical = false, reason = "" }) {
-  const c = getClient();
-  if (!c || !candidates?.length) return [];
+// The long matching instructions are identical on every call, so they are
+// marked cacheable: repeat reads cost a tenth of the normal input price.
+// (Anthropic only caches prompts above a minimum length; below it the marker is
+// simply ignored, so this can never make a call fail or cost more than ~25% on
+// the first write.)
+const cached = (text) => [{ type: "text", text, cache_control: { type: "ephemeral" } }];
 
+/**
+ * The exact request reasonMatches sends, as plain params. Shared with the
+ * half-price batch path (productQueue.server.js) so a batched judgement is
+ * byte-for-byte the same question as a live one.
+ */
+export function buildReasonParams({ description, notes, budget, candidates }, attempt = 0) {
   const list = candidates.map((p) => ({
     product_id: p.productId,
     // Normalize phrase synonyms so the product speaks the same canonical
@@ -179,33 +188,29 @@ ${JSON.stringify(list)}
 
 Return the JSON verdict now.`;
 
-  const parsed = await withRetry(
-    async (attempt) => {
-      // Critical work (in-flight drop, live customer request) may pass the
-      // soft cap; the hard ceiling still stops it. See aiBudget.server.js.
-      await trackAiCall({ critical, reason });
-      const resp = await c.messages.create({
-        model: MODEL,
-        max_tokens: 8000,
-        // First attempt deterministic (same request, any word order → same
-        // result); retries use a small temperature so a rare malformed/
-        // unparseable response can actually recover instead of repeating.
-        temperature: attempt === 0 ? 0 : 0.4,
-        system: SYSTEM,
-        messages: [{ role: "user", content: user }],
-      });
-      const raw = resp.content?.[0]?.type === "text" ? resp.content[0].text : "";
-      const obj = parseItemList(raw, "matches");
-      if (!obj || !Array.isArray(obj.matches)) {
-        // Truncated (stop_reason "max_tokens") or non-JSON output — retry rather
-        // than silently returning an empty (false "no matches") result.
-        throw new Error(`unparseable response (stop=${resp.stop_reason}): ${raw.slice(0, 120)}`);
-      }
-      return obj;
-    },
-    { tries: 3, label: "reasonMatches" },
-  );
+  return {
+    model: MODEL,
+    max_tokens: 8000,
+    // First attempt deterministic (same request, any word order → same
+    // result); retries use a small temperature so a rare malformed/
+    // unparseable response can actually recover instead of repeating.
+    temperature: attempt === 0 ? 0 : 0.4,
+    system: cached(SYSTEM),
+    messages: [{ role: "user", content: user }],
+  };
+}
 
+/**
+ * Turn a model reply into ranked matches, keeping only ids that were actually
+ * offered. THROWS on a truncated or non-JSON reply so it is never mistaken for
+ * "nothing matched".
+ */
+export function parseReasonReply(message, candidates) {
+  const raw = message?.content?.[0]?.type === "text" ? message.content[0].text : "";
+  const parsed = parseItemList(raw, "matches");
+  if (!parsed || !Array.isArray(parsed.matches)) {
+    throw new Error(`unparseable response (stop=${message?.stop_reason}): ${raw.slice(0, 120)}`);
+  }
   const validIds = new Set(candidates.map((p) => p.productId));
   const rank = { high: 0, medium: 1, low: 2 };
   return parsed.matches
@@ -216,6 +221,23 @@ Return the JSON verdict now.`;
       reason: typeof m.reason === "string" ? m.reason : "",
     }))
     .sort((a, b) => rank[a.confidence] - rank[b.confidence]);
+}
+
+export async function reasonMatches({ description, notes, budget, candidates, critical = false, reason = "" }) {
+  const c = getClient();
+  if (!c || !candidates?.length) return [];
+  return withRetry(
+    async (attempt) => {
+      // Critical work (in-flight drop, live customer request) may pass the
+      // soft cap; the hard ceiling still stops it. See aiBudget.server.js.
+      await trackAiCall({ critical, reason });
+      const resp = await c.messages.create(buildReasonParams({ description, notes, budget, candidates }, attempt));
+      // A truncated/non-JSON reply throws here and is retried rather than
+      // silently returning an empty (false "no matches") result.
+      return parseReasonReply(resp, candidates);
+    },
+    { tries: 3, label: "reasonMatches" },
+  );
 }
 
 export const BATCH_VERIFY_SYSTEM = `You are an expert jeweler doing a STRICT final check on a set of proposed matches. You are given a customer's request and a LIST of products (title + description). Judge EACH product independently and decide whether it genuinely satisfies the request.
@@ -287,7 +309,7 @@ Return a verdict for every product id. Return the JSON now.`;
           model: VERIFY_MODEL,
           max_tokens: 8000, // room for a verdict per candidate up to the retrieval ceiling
           temperature: attempt === 0 ? 0 : 0.4, // deterministic first, recover on retry
-          system: BATCH_VERIFY_SYSTEM,
+          system: cached(BATCH_VERIFY_SYSTEM),
           messages: [{ role: "user", content: user }],
         });
         const raw = resp.content?.[0]?.type === "text" ? resp.content[0].text : "";

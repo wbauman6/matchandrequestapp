@@ -50,11 +50,20 @@ export const loader = async ({ request }) => {
   // weekly batching the drop schedule exists to enforce.
   const force = new URL(request.url).searchParams.get("force") === "1";
 
-  const shops = await prisma.productQueue.groupBy({
+  const queuedShops = await prisma.productQueue.groupBy({
     by: ["shop"],
     where: { status: "queued" },
     _count: { _all: true },
   });
+  // A shop with nothing queued may still have a half-price batch waiting to be
+  // collected — its answers must not sit there until new stock arrives.
+  const batchShops = await prisma.aiBatch.groupBy({ by: ["shop"], where: { status: "submitted" } });
+  const shops = [
+    ...queuedShops,
+    ...batchShops
+      .filter((b) => !queuedShops.some((q) => q.shop === b.shop))
+      .map((b) => ({ shop: b.shop, _count: { _all: 0 } })),
+  ];
 
   const results = [];
   for (const s of shops) {

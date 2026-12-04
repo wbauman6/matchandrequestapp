@@ -7,7 +7,15 @@ import {
   textHash,
   hasEmbeddingKey,
 } from "./embeddings.server.js";
-import { reasonMatches, verifyBatch, blendedScore } from "./reasoningMatch.server.js";
+import {
+  reasonMatches,
+  verifyBatch,
+  blendedScore,
+  buildReasonParams,
+  parseReasonReply,
+  getClient as getAnthropic,
+} from "./reasoningMatch.server.js";
+import { trackAiCall } from "./aiBudget.server.js";
 import { getRequestEmbedding } from "./matchRunner.server.js";
 import { normalizeRequestTerms } from "./jewelryTerms.js";
 import { withinBudget, isOverBudget } from "./budget.js";
@@ -21,6 +29,19 @@ const MAX_ATTEMPTS = 5; // give up on a queue row after this many failed drains
 const CLAIM_TTL_MIN = 3; // minutes before an abandoned claim is reclaimable
 const LEASE_MIN = 2; // drain-lock lease length in minutes
 const TIME_BUDGET_MS = 90_000; // leave headroom under the 120s function cap
+// Max first-pass judgements per Anthropic batch. Each carries ~40 full product
+// descriptions, so this keeps one upload comfortably small for a serverless
+// function. More work simply goes in the next batch.
+const MAX_BATCH_REQUESTS = 300;
+
+/**
+ * Drop and catch-up matching goes through Anthropic's Message Batches API at
+ * half price. It is not time-sensitive: a batch is submitted on one drain run
+ * and its answers are collected on a later one (usually within the hour; at
+ * most the next morning's cron). A live request at the counter never uses
+ * this — matchRunner calls the model directly. AI_BATCH=0 turns it off.
+ */
+const batchMode = () => process.env.AI_BATCH !== "0";
 
 /**
  * Instant-ack side of the webhook: upsert the product event and return. An
@@ -299,6 +320,227 @@ export async function prewarmEmbeddings(shop, { timeBudgetMs = 60_000, limit = 4
   return stats;
 }
 
+// Write one judged chunk: every pair gets a MatchEval ("ok", accepted or not)
+// so this product version is never re-judged for this request, and accepted
+// pairs become Matches. Shared by the live path and batch collection.
+async function writeJudgedChunk(shop, request, chunk, matches, stats) {
+  const accepted = new Map(matches.map((m) => [m.productId, m]));
+  const dbOps = [];
+  for (const c of chunk) {
+    const m = accepted.get(c.productId);
+    dbOps.push(
+      prisma.matchEval.upsert({
+        where: { requestId_productId: { requestId: request.id, productId: c.productId } },
+        update: { productHash: c._hash, matched: !!m, status: "ok", error: null },
+        create: { shop, requestId: request.id, productId: c.productId, productHash: c._hash, matched: !!m, status: "ok" },
+      }),
+    );
+    if (m) {
+      const overBudget = isOverBudget(request.budget, c.price);
+      const needsReview = m.confidence !== "high";
+      const score = blendedScore(m.confidence, c._sim);
+      stats.matched++;
+      dbOps.push(
+        prisma.match.upsert({
+          where: { requestId_productId: { requestId: request.id, productId: c.productId } },
+          update: { score, confidence: m.confidence, reasoning: m.reason, needsReview, overBudget, productTitle: c.title, productPrice: c.price, productImage: c._image },
+          create: { shop, requestId: request.id, productId: c.productId, productTitle: c.title, productPrice: c.price, productImage: c._image, score, confidence: m.confidence, reasoning: m.reason, needsReview, overBudget, matchedKeywords: [], declined: false },
+        }),
+      );
+    }
+  }
+  await Promise.all(dbOps);
+}
+
+// A chunk whose judgement failed: record each pair as "error" (provably
+// attempted, not "never evaluated"). The dedupe skips only "ok" pairs, so these
+// are redone on a later run.
+async function recordChunkError(shop, request, chunk, err, stats) {
+  stats.evalErrors += chunk.length;
+  const emsg = String(err?.message || err).slice(0, 300);
+  await Promise.all(
+    chunk.map((c) =>
+      prisma.matchEval
+        .upsert({
+          where: { requestId_productId: { requestId: request.id, productId: c.productId } },
+          update: { productHash: c._hash, matched: false, status: "error", error: emsg },
+          create: { shop, requestId: request.id, productId: c.productId, productHash: c._hash, matched: false, status: "error", error: emsg },
+        })
+        .catch(() => {}),
+    ),
+  );
+}
+
+/**
+ * Send the collected first-pass judgements as ONE half-price batch. The queue
+ * rows involved are held as "batched" until collectBatches writes the answers.
+ * If anything fails before Anthropic accepts the batch, the rows stay queued
+ * and claimed, and are picked up again once the claim expires — nothing lost.
+ */
+async function submitBatch(shop, pending, heldRowIds, { critical, stats }) {
+  const client = getAnthropic();
+  if (!client) return;
+  try {
+    // Counted against the same daily budget as live calls, one per judgement.
+    for (let i = 0; i < pending.length; i++) {
+      await trackAiCall({ critical, reason: `drop batch ${shop}` });
+    }
+  } catch (err) {
+    console.error("[drain] AI budget reached while preparing batch — leaving work queued:", err?.message || err);
+    stats.aborted = true;
+    return;
+  }
+
+  const items = {};
+  const requests = [];
+  for (const p of pending) {
+    items[p.customId] = {
+      requestId: p.request.id,
+      candidates: p.chunk.map((c) => ({
+        productId: c.productId,
+        title: c.title,
+        price: c.price,
+        hash: c._hash,
+        image: c._image,
+        sim: c._sim,
+        rowId: c._rowId,
+      })),
+    };
+    requests.push({
+      custom_id: p.customId,
+      params: buildReasonParams({ description: p.reasoningText, notes: p.notesText, budget: null, candidates: p.chunk }),
+    });
+  }
+
+  const row = await prisma.aiBatch.create({
+    data: { shop, status: "submitting", critical, items, rowIds: [...heldRowIds], requestCount: requests.length },
+  });
+  try {
+    const batch = await client.messages.batches.create({ requests });
+    await prisma.aiBatch.update({ where: { id: row.id }, data: { anthropicId: batch.id, status: "submitted" } });
+    await prisma.productQueue.updateMany({ where: { id: { in: [...heldRowIds] } }, data: { status: "batched" } });
+    stats.batched = (stats.batched || 0) + requests.length;
+  } catch (err) {
+    console.error("[drain] batch submit failed — rows stay queued:", err?.message || err);
+    await prisma.aiBatch
+      .update({ where: { id: row.id }, data: { status: "failed", note: String(err?.message || err).slice(0, 300) } })
+      .catch(() => {});
+    stats.aborted = true;
+  }
+}
+
+/**
+ * Collect every finished batch for a shop: write each answer exactly as the
+ * live path would (including the strict double-check, run live because it only
+ * touches the few proposed matches), then release the held queue rows.
+ * Resumable: an interrupted collection is picked up next run, and chunks that
+ * were already written are skipped.
+ */
+async function collectBatches(shop, { deadline, stats }) {
+  const client = getAnthropic();
+  if (!client) return;
+  const open = await prisma.aiBatch.findMany({ where: { shop, status: "submitted" }, orderBy: { createdAt: "asc" } });
+  for (const batch of open) {
+    if (Date.now() > deadline) return;
+    const info = await client.messages.batches.retrieve(batch.anthropicId);
+    if (info.processing_status !== "ended") {
+      stats.batchesWaiting = (stats.batchesWaiting || 0) + 1;
+      continue;
+    }
+
+    const rowIds = Array.isArray(batch.rowIds) ? batch.rowIds : [];
+    const rows = await prisma.productQueue.findMany({
+      where: { id: { in: rowIds } },
+      select: { id: true, productId: true, payload: true, attempts: true, status: true },
+    });
+    // Only rows still held by THIS batch. A row re-queued by a newer product
+    // update has a new payload and will be judged again on its own.
+    const held = rows.filter((r) => r.status === "batched");
+    const payloadByProduct = new Map(held.map((r) => [r.productId, r.payload]));
+    const items = batch.items || {};
+    const requestIds = [...new Set(Object.values(items).map((i) => i.requestId))];
+    const requests = await prisma.request.findMany({
+      where: { id: { in: requestIds }, shop, status: { in: ["active", "pending", "in_review"] }, requestKind: "item" },
+    });
+    const reqById = new Map(requests.map((r) => [r.id, r]));
+
+    const failedRows = new Set();
+    let interrupted = false;
+    const results = await client.messages.batches.results(batch.anthropicId);
+    for await (const r of results) {
+      if (Date.now() > deadline) { interrupted = true; break; }
+      const item = items[r.custom_id];
+      const request = item && reqById.get(item.requestId);
+      if (!request) continue; // closed or deleted since — nothing to write
+      const chunk = item.candidates
+        .filter((c) => payloadByProduct.has(c.productId))
+        .map((c) => ({
+          productId: c.productId,
+          title: c.title,
+          description: payloadByProduct.get(c.productId)?.description || "",
+          price: c.price,
+          _hash: c.hash,
+          _image: c.image,
+          _sim: c.sim,
+          _rowId: c.rowId,
+        }));
+      if (chunk.length === 0) continue; // products sold/removed since
+      const written = await prisma.matchEval.count({
+        where: { requestId: request.id, productId: { in: chunk.map((c) => c.productId) }, status: "ok" },
+      });
+      if (written === chunk.length) continue; // done on an earlier, interrupted run
+
+      stats.evalsAttempted += chunk.length;
+      try {
+        if (r.result.type !== "succeeded") throw new Error(`batch item ${r.result.type}`);
+        let matches = parseReasonReply(r.result.message, chunk);
+        if (matches.length > 0) {
+          const byId = new Map(chunk.map((c) => [c.productId, c]));
+          const pass = await verifyBatch({
+            description: normalizeRequestTerms(request.description || ""),
+            notes: normalizeRequestTerms(request.matchNotes || ""),
+            candidates: matches.map((m) => byId.get(m.productId)).filter(Boolean),
+            critical: batch.critical,
+            reason: `drop batch ${shop} (verify)`,
+          });
+          matches = matches.filter((m) => pass.has(m.productId));
+        }
+        await writeJudgedChunk(shop, request, chunk, matches, stats);
+        stats.evalsCompleted += chunk.length;
+      } catch (err) {
+        if (err?.budgetExceeded) {
+          console.error("[drain] AI budget reached while collecting — resuming next run:", err.message);
+          stats.aborted = true;
+          interrupted = true;
+          break;
+        }
+        console.error("[drain] batch item failed for request", request.id, err?.message || err);
+        await recordChunkError(shop, request, chunk, err, stats);
+        for (const c of chunk) failedRows.add(c._rowId);
+      }
+    }
+    if (interrupted) return; // batch stays "submitted"; finished chunks are skipped next time
+
+    const doneIds = held.filter((r) => !failedRows.has(r.id)).map((r) => r.id);
+    if (doneIds.length) {
+      await prisma.productQueue.deleteMany({ where: { id: { in: doneIds }, status: "batched" } });
+      stats.processed += doneIds.length;
+    }
+    for (const r of held) {
+      if (!failedRows.has(r.id)) continue;
+      const attempts = r.attempts + 1;
+      await prisma.productQueue
+        .updateMany({
+          where: { id: r.id, status: "batched" },
+          data: { attempts, status: attempts >= MAX_ATTEMPTS ? "failed" : "queued", claimedAt: null },
+        })
+        .catch(() => {});
+    }
+    await prisma.aiBatch.update({ where: { id: batch.id }, data: { status: "done", collectedAt: new Date() } });
+    stats.batchesCollected = (stats.batchesCollected || 0) + 1;
+  }
+}
+
 /**
  * Drain the product queue for a shop: claim → batch per request → ONE reasoning
  * call per ~40 candidates (+ one batched verify) → upsert matches + MatchEval.
@@ -335,13 +577,23 @@ export async function drainProductQueue(shop, { force = false, critical = false 
     evalsCompleted: 0, // pairs that finished evaluation (matched or not)
     evalErrors: 0, // pairs whose evaluation errored (recorded, retried next run)
   };
-  if (!force && !isDropWindow()) return { ...stats, skipped: "outside weekly drop window" };
+  const windowOk = force || isDropWindow();
+  // Finished batches are collected whenever ANY drain runs — the answers are
+  // already paid for, so they should never wait for the drop window.
+  const openBatches = await prisma.aiBatch.count({ where: { shop, status: "submitted" } });
+  if (!windowOk && openBatches === 0) return { ...stats, skipped: "outside weekly drop window" };
   if (!hasEmbeddingKey() || !process.env.ANTHROPIC_API_KEY) return stats; // leave queued
   if (!(await acquireDrainLock(shop))) return stats; // another worker is on it
 
   const deadline = Date.now() + TIME_BUDGET_MS;
+  const useBatch = batchMode();
+  const pending = []; // first-pass judgements waiting to go out as one batch
+  const heldRowIds = new Set(); // queue rows those judgements cover
   try {
-    while (Date.now() < deadline) {
+    if (openBatches > 0) await collectBatches(shop, { deadline, stats });
+    if (!windowOk) return { ...stats, skipped: "outside weekly drop window" };
+
+    while (Date.now() < deadline && pending.length < MAX_BATCH_REQUESTS) {
       const claimed = await claimBatch(shop);
       if (claimed.length === 0) break;
       await renewDrainLock(shop);
@@ -443,6 +695,12 @@ export async function drainProductQueue(shop, { force = false, critical = false 
         const notesText = normalizeRequestTerms(request.matchNotes || "");
         for (let i = 0; i < candidates.length; i += CHUNK) {
           const chunk = candidates.slice(i, i + CHUNK);
+          if (useBatch) {
+            // Half-price path: queue the question, answer it on a later run.
+            pending.push({ customId: `r${pending.length}`, request, chunk, reasoningText, notesText });
+            for (const c of chunk) heldRowIds.add(c._rowId);
+            continue;
+          }
           stats.evalsAttempted += chunk.length;
           let matches;
           try {
@@ -479,58 +737,19 @@ export async function drainProductQueue(shop, { force = false, critical = false 
               return stats;
             }
             // Transient chunk failure (already retried inside reason/verify):
-            // record each pair as status "error" (provably ATTEMPTED, not
-            // "never evaluated") and keep the rows queued so they retry next
-            // drain. The dedupe skips only "ok" pairs, so these WILL be redone.
+            // the rows stay queued and the pairs are redone next drain.
             console.error("[drain] chunk failed for request", request.id, err?.message || err);
-            stats.evalErrors += chunk.length;
-            const emsg = String(err?.message || err).slice(0, 300);
-            await Promise.all(
-              chunk.map((c) =>
-                prisma.matchEval
-                  .upsert({
-                    where: { requestId_productId: { requestId: request.id, productId: c.productId } },
-                    update: { productHash: c._hash, matched: false, status: "error", error: emsg },
-                    create: { shop, requestId: request.id, productId: c.productId, productHash: c._hash, matched: false, status: "error", error: emsg },
-                  })
-                  .catch(() => {}),
-              ),
-            );
+            await recordChunkError(shop, request, chunk, err, stats);
             for (const c of chunk) failedIds.add(c._rowId);
             continue;
           }
           stats.evalsCompleted += chunk.length;
 
-          const accepted = new Map(matches.map((m) => [m.productId, m]));
-          const dbOps = [];
-          for (const c of chunk) {
-            const m = accepted.get(c.productId);
-            // Record every judged pair (accept AND reject), status "ok", so this
-            // product version is never re-reasoned for this request and a
-            // zero-match request is provably "evaluated, nothing qualified".
-            dbOps.push(
-              prisma.matchEval.upsert({
-                where: { requestId_productId: { requestId: request.id, productId: c.productId } },
-                update: { productHash: c._hash, matched: !!m, status: "ok", error: null },
-                create: { shop, requestId: request.id, productId: c.productId, productHash: c._hash, matched: !!m, status: "ok" },
-              }),
-            );
-            if (m) {
-              const overBudget = isOverBudget(request.budget, c.price);
-              const needsReview = m.confidence !== "high";
-              const score = blendedScore(m.confidence, c._sim);
-              stats.matched++;
-              dbOps.push(
-                prisma.match.upsert({
-                  where: { requestId_productId: { requestId: request.id, productId: c.productId } },
-                  update: { score, confidence: m.confidence, reasoning: m.reason, needsReview, overBudget, productTitle: c.title, productPrice: c.price, productImage: c._image },
-                  create: { shop, requestId: request.id, productId: c.productId, productTitle: c.title, productPrice: c.price, productImage: c._image, score, confidence: m.confidence, reasoning: m.reason, needsReview, overBudget, matchedKeywords: [], declined: false },
-                }),
-              );
-            }
-          }
-          await Promise.all(dbOps);
-          if (Date.now() > deadline) { interrupted = true; break; }
+          await writeJudgedChunk(shop, request, chunk, matches, stats);
+          // Batch mode never waits on the model here, so it never needs to
+          // stop mid-claim (which would leave some requests unjudged for rows
+          // that are then held by the batch).
+          if (!useBatch && Date.now() > deadline) { interrupted = true; break; }
         }
         if (interrupted) break;
       }
@@ -541,7 +760,7 @@ export async function drainProductQueue(shop, { force = false, critical = false 
       // (excludedIds were already deleted by the availability gate above.)
       const doneIds = claimed
         .map((r) => r.id)
-        .filter((id) => !failedIds.has(id) && !excludedIds.has(id));
+        .filter((id) => !failedIds.has(id) && !excludedIds.has(id) && !heldRowIds.has(id));
       if (doneIds.length) {
         await prisma.productQueue.deleteMany({ where: { id: { in: doneIds } } });
         stats.processed += doneIds.length;
@@ -561,6 +780,7 @@ export async function drainProductQueue(shop, { force = false, critical = false 
           .catch(() => {});
       }
     }
+    if (pending.length > 0) await submitBatch(shop, pending, heldRowIds, { critical, stats });
   } finally {
     await releaseDrainLock(shop);
   }
