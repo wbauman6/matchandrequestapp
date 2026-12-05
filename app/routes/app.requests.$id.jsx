@@ -1,11 +1,13 @@
 import { useState, useEffect } from "react";
-import { useLoaderData, Form, Link, useFetcher } from "react-router";
+import { useLoaderData, useActionData, Form, Link, useFetcher } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { sendNoteEmail } from "../lib/email.server";
 import { runMatchesForRequest, isMatchStalled, reapStalledMatches } from "../lib/matchRunner.server";
 import { parseBudgetFromNotes } from "../lib/budget";
+import { workState } from "../lib/requestWork.js";
+import { matchFit, DECLINE_REASONS, GROUPS } from "../lib/nextAction.js";
 
 export const loader = async ({ request, params }) => {
   const { session } = await authenticate.admin(request);
@@ -15,8 +17,14 @@ export const loader = async ({ request, params }) => {
       include: {
         matches: {
           where: { declined: false },
-          // In-budget matches first, then over-budget (ranked below), each by score.
-          orderBy: [{ overBudget: "asc" }, { score: "desc" }, { createdAt: "desc" }],
+          // Pieces already picked to show first, then in-budget before
+          // over-budget, each by score.
+          orderBy: [
+            { keptAt: { sort: "desc", nulls: "last" } },
+            { overBudget: "asc" },
+            { score: "desc" },
+            { createdAt: "desc" },
+          ],
         },
         notes: {
           orderBy: { createdAt: "asc" },
@@ -26,6 +34,9 @@ export const loader = async ({ request, params }) => {
           where: { status: { in: ["suggested", "approved"] } },
           orderBy: { createdAt: "asc" },
         },
+        // Every match ever found, declined included — tells "never found
+        // anything" apart from "all turned down" (see requestWork.js).
+        _count: { select: { matches: true } },
       },
     });
 
@@ -41,7 +52,14 @@ export const loader = async ({ request, params }) => {
     await reapStalledMatches(session.shop);
     req = (await findReq()) ?? req;
   }
-  return { req };
+  // The same "what happens next" the POS and the Requests list show.
+  const work = workState(req);
+  return {
+    req,
+    nextLabel: work.nextAction.label,
+    nextIsTodo: work.nextAction.group === GROUPS.DO,
+    nonDesigner: work.nonDesigner,
+  };
 };
 
 export const action = async ({ request, params }) => {
@@ -49,25 +67,57 @@ export const action = async ({ request, params }) => {
   const data = await request.formData();
   const act = data.get("_action");
 
-  if (act === "mark-read") {
-    await prisma.match.update({
-      where: { id: String(data.get("matchId")) },
-      data: { read: true },
+  // One match: the same decisions the iPad records (api.pos.matches.$id.jsx).
+  // Every write is scoped to this request AND this shop.
+  const matchWhere = { id: String(data.get("matchId") || ""), requestId: params.id, shop: session.shop };
+  const reasonKey = (raw) => {
+    const key = String(raw || "").trim();
+    return Object.prototype.hasOwnProperty.call(DECLINE_REASONS, key) ? key : null;
+  };
+
+  if (act === "keep") {
+    await prisma.match.updateMany({
+      where: matchWhere,
+      data: { keptAt: new Date(), read: true, declined: false, declinedAt: null, declineReason: null },
     });
   }
 
-  if (act === "mark-all-read") {
+  if (act === "unkeep") {
+    await prisma.match.updateMany({ where: matchWhere, data: { keptAt: null } });
+  }
+
+  if (act === "decline") {
+    const m = await prisma.match.findFirst({ where: matchWhere, select: { id: true, productTitle: true } });
+    if (m) {
+      await prisma.match.updateMany({
+        where: matchWhere,
+        data: { declined: true, read: true, keptAt: null, declinedAt: new Date(), declineReason: null },
+      });
+      // Returned so the page can offer Undo (and an optional "why").
+      return { declined: { id: m.id, title: m.productTitle } };
+    }
+  }
+
+  if (act === "undo-decline") {
     await prisma.match.updateMany({
-      where: { requestId: params.id, shop: session.shop, read: false },
-      data: { read: true },
+      where: matchWhere,
+      data: { declined: false, declinedAt: null, declineReason: null },
     });
+  }
+
+  if (act === "reason") {
+    await prisma.match.updateMany({ where: matchWhere, data: { declineReason: reasonKey(data.get("reason")) } });
+    return { reasonSaved: true };
   }
 
   if (act === "status") {
-    await prisma.request.update({
-      where: { id: params.id },
-      data: { status: String(data.get("status")) },
-    });
+    const status = String(data.get("status"));
+    if (["active", "fulfilled", "archived"].includes(status)) {
+      await prisma.request.updateMany({
+        where: { id: params.id, shop: session.shop },
+        data: { status },
+      });
+    }
   }
 
   if (act === "rematch") {
@@ -141,7 +191,8 @@ export const action = async ({ request, params }) => {
     const body = String(data.get("body") || "").trim();
     const notifyStaff = data.get("notifyStaff") === "on";
 
-    if (body && authorName) {
+    const owned = await prisma.request.count({ where: { id: params.id, shop: session.shop } });
+    if (body && authorName && owned) {
       await prisma.note.create({
         data: {
           shop: session.shop,
@@ -171,12 +222,6 @@ export const action = async ({ request, params }) => {
   return null;
 };
 
-function scoreColor(score) {
-  if (score >= 70) return { bg: "#e3f1df", color: "#1a7a4a" };
-  if (score >= 40) return { bg: "#fff5e6", color: "#a85100" };
-  return { bg: "#f6f6f7", color: "#616161" };
-}
-
 // Convert a Shopify product GID (gid://shopify/Product/123) into an
 // App Bridge link that opens the product page in the admin top frame.
 function adminProductUrl(productGid) {
@@ -204,8 +249,25 @@ function DetailField({ label, value }) {
   );
 }
 
-function MatchTile({ m, budget }) {
-  const { bg, color } = scoreColor(m.score);
+const tileButton = {
+  flex: 1,
+  borderRadius: 6,
+  padding: "8px 10px",
+  fontSize: 13,
+  fontWeight: 600,
+  cursor: "pointer",
+};
+
+/**
+ * One matched piece. Same words and the same two decisions as the iPad:
+ * "Keep to show" or "Not a fit" — no percentage score, no "mark read".
+ * Reading a match is not a decision; the salesperson's list only moves on
+ * when somebody says yes or no to the piece.
+ */
+function MatchTile({ m, budget, isLast, nonDesigner }) {
+  const fit = matchFit(m);
+  const close = fit === "Close match";
+  const kept = Boolean(m.keptAt);
   const productHref = adminProductUrl(m.productId);
   const overAmount =
     m.overBudget && budget != null && m.productPrice != null
@@ -214,10 +276,10 @@ function MatchTile({ m, budget }) {
   return (
     <div
       style={{
-        border: `1px solid ${m.read ? "#e1e3e5" : "#005bd3"}`,
+        border: `${kept ? 2 : 1}px solid ${kept ? "#1a7a4a" : !m.read ? "#005bd3" : "#e1e3e5"}`,
         borderRadius: 8,
         padding: 12,
-        background: m.read ? "#fff" : "#f3f7fe",
+        background: kept ? "#f3faf5" : !m.read ? "#f3f7fe" : "#fff",
         display: "flex",
         flexDirection: "column",
         gap: 10,
@@ -257,39 +319,42 @@ function MatchTile({ m, budget }) {
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              color: "#c9cccf",
+              color: "#8c9196",
               fontSize: 12,
             }}
           >
-            No image
+            No photo
           </div>
         )}
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-          <div
-            style={{
-              fontWeight: 600,
-              fontSize: 14,
-              lineHeight: 1.3,
-              flex: 1,
-              color: "#005bd3",
-            }}
-          >
-            {m.productTitle}
-          </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {kept ? (
+            <span style={{ fontSize: 12, fontWeight: 700, padding: "2px 8px", borderRadius: 12, background: "#1a7a4a", color: "#fff" }}>
+              Picked to show
+            </span>
+          ) : (
+            !m.read && (
+              <span style={{ fontSize: 12, fontWeight: 700, padding: "2px 8px", borderRadius: 12, background: "#005bd3", color: "#fff" }}>
+                New
+              </span>
+            )
+          )}
           <span
             style={{
-              fontSize: 11,
-              fontWeight: 700,
+              fontSize: 12,
+              fontWeight: 600,
               padding: "2px 8px",
               borderRadius: 12,
-              background: bg,
-              color,
-              flexShrink: 0,
+              background: close ? "#e3f1df" : "#f1f2f3",
+              color: close ? "#1a7a4a" : "#4a4a4a",
             }}
           >
-            {m.score}%
+            {fit}
           </span>
+        </div>
+
+        <div style={{ fontWeight: 600, fontSize: 14, lineHeight: 1.3, color: "#005bd3" }}>
+          {m.productTitle}
         </div>
 
         {m.productPrice != null && (
@@ -302,7 +367,7 @@ function MatchTile({ m, budget }) {
       {m.overBudget && (
         <div
           style={{
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: 600,
             color: "#a85100",
             background: "#fff5e6",
@@ -311,51 +376,124 @@ function MatchTile({ m, budget }) {
             padding: "4px 8px",
           }}
         >
-          Slightly over budget{overAmount > 0 ? ` · $${overAmount.toLocaleString()} over` : ""}
+          Over their budget{overAmount > 0 ? ` by $${overAmount.toLocaleString()}` : ""}
         </div>
       )}
 
-      {m.matchedKeywords.length > 0 && (
-        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-          {m.matchedKeywords.map((kw) => (
-            <span
-              key={kw}
-              style={{
-                fontSize: 10,
-                padding: "1px 8px",
-                borderRadius: 10,
-                background: "#e3f1df",
-                color: "#1a7a4a",
-                fontWeight: 500,
-              }}
-            >
-              {kw}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {!m.read && (
-        <Form method="post">
-          <input type="hidden" name="_action" value="mark-read" />
+      <div style={{ marginTop: "auto", display: "flex", gap: 8 }}>
+        {kept ? (
+          <Form method="post" style={{ flex: 1, display: "flex" }}>
+            <input type="hidden" name="_action" value="unkeep" />
+            <input type="hidden" name="matchId" value={m.id} />
+            <button type="submit" style={{ ...tileButton, background: "#fff", border: "1px solid #c9cccf", color: "#414547", fontWeight: 500 }}>
+              Undo pick
+            </button>
+          </Form>
+        ) : (
+          <Form method="post" style={{ flex: 1, display: "flex" }}>
+            <input type="hidden" name="_action" value="keep" />
+            <input type="hidden" name="matchId" value={m.id} />
+            <button type="submit" style={{ ...tileButton, background: "#008060", border: "none", color: "#fff" }}>
+              Keep to show
+            </button>
+          </Form>
+        )}
+        <Form method="post" style={{ flex: 1, display: "flex" }}>
+          <input type="hidden" name="_action" value="decline" />
           <input type="hidden" name="matchId" value={m.id} />
           <button
             type="submit"
-            style={{
-              width: "100%",
-              background: "none",
-              border: "1px solid #c9cccf",
-              borderRadius: 4,
-              padding: "4px 8px",
-              fontSize: 12,
-              cursor: "pointer",
-              color: "#616161",
+            style={{ ...tileButton, background: "#fff", border: "1px solid #c9cccf", color: "#414547" }}
+            onClick={(e) => {
+              // The last match is the one that hands the request on — say so
+              // before it happens, the same warning the iPad gives.
+              if (
+                isLast &&
+                !confirm(
+                  nonDesigner
+                    ? "This is the last match. Saying no sends this request to the appraiser to look through estate stock. Continue?"
+                    : "This is the last match. Saying no leaves this request waiting for new stock. Continue?",
+                )
+              ) {
+                e.preventDefault();
+              }
             }}
           >
-            Mark read
+            Not a fit
           </button>
         </Form>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Shown after "Not a fit": Undo, because a mis-click must never be permanent,
+ * and an optional one-click "why" so the office can see why pieces get
+ * turned down.
+ */
+function DeclinedBanner({ declined }) {
+  const [hidden, setHidden] = useState(false);
+  const reasonFetcher = useFetcher();
+  useEffect(() => setHidden(false), [declined?.id]);
+  if (!declined || hidden) return null;
+  const reasonSaved = reasonFetcher.data?.reasonSaved;
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 10,
+        flexWrap: "wrap",
+        background: "#f6f6f7",
+        border: "1px solid #c9cccf",
+        borderRadius: 8,
+        padding: "10px 14px",
+        marginBottom: 16,
+        fontSize: 14,
+      }}
+    >
+      <span>
+        Removed <strong>{declined.title}</strong>.
+      </span>
+      <Form method="post" style={{ display: "inline" }}>
+        <input type="hidden" name="_action" value="undo-decline" />
+        <input type="hidden" name="matchId" value={declined.id} />
+        <button
+          type="submit"
+          onClick={() => setHidden(true)}
+          style={{ background: "#fff", border: "1px solid #005bd3", color: "#005bd3", borderRadius: 6, padding: "4px 12px", fontSize: 13, fontWeight: 600, cursor: "pointer" }}
+        >
+          Undo
+        </button>
+      </Form>
+      {reasonSaved ? (
+        <span style={{ color: "#1a7a4a", fontSize: 13 }}>Thanks — noted.</span>
+      ) : (
+        <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <span style={{ color: "#6d7175", fontSize: 13 }}>Why? (optional)</span>
+          {Object.entries(DECLINE_REASONS).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() =>
+                reasonFetcher.submit({ _action: "reason", matchId: declined.id, reason: key }, { method: "post" })
+              }
+              style={{ background: "#fff", border: "1px solid #c9cccf", borderRadius: 14, padding: "3px 10px", fontSize: 12, cursor: "pointer", color: "#414547" }}
+            >
+              {label}
+            </button>
+          ))}
+        </span>
       )}
+      <button
+        type="button"
+        onClick={() => setHidden(true)}
+        aria-label="Dismiss"
+        style={{ marginLeft: "auto", background: "none", border: "none", cursor: "pointer", color: "#6d7175", fontSize: 16 }}
+      >
+        ×
+      </button>
     </div>
   );
 }
@@ -553,13 +691,29 @@ function RefineMatching({ req }) {
 }
 
 export default function RequestDetailPage() {
-  const { req } = useLoaderData();
+  const { req, nextLabel, nextIsTodo, nonDesigner } = useLoaderData();
+  const actionData = useActionData();
   const unreadCount = req.matches.filter((m) => !m.read).length;
   const totalBudget = req.budget;
 
   return (
     <s-page heading={req.customerName} backAction={{ content: "Requests", url: "/app" }}>
       <s-section heading="Request details">
+        {/* The one next step — the same words the iPad and the Requests list
+            use, from the same rules (nextAction.js). */}
+        <div
+          style={{
+            background: nextIsTodo ? "#fff8e6" : "#f6f6f7",
+            border: `1px solid ${nextIsTodo ? "#f1c96b" : "#e1e3e5"}`,
+            borderRadius: 8,
+            padding: "12px 16px",
+            marginBottom: 16,
+            fontSize: 15,
+          }}
+        >
+          <span style={{ color: "#6d7175", marginRight: 8 }}>{nextIsTodo ? "Next step:" : "Status:"}</span>
+          <strong style={{ color: "#212326" }}>{nextLabel}</strong>
+        </div>
         {/* Customer-submitted requests were round-robin assigned; the assigned
             salesperson is expected to phone the customer, who has been told only
             that someone will be in touch. They have NOT seen any matches. */}
@@ -610,9 +764,7 @@ export default function RequestDetailPage() {
           />
           <DetailField
             label="Status"
-            value={
-              <span style={{ textTransform: "capitalize" }}>{req.status}</span>
-            }
+            value={req.status === "fulfilled" ? "Sold" : req.status === "archived" ? "Closed" : "Open"}
           />
           <DetailField
             label="Created"
@@ -781,55 +933,11 @@ export default function RequestDetailPage() {
       <RefineMatching req={req} />
 
       <s-section
-        heading={`Matched products (${req.matches.length}${
+        heading={`Pieces that may suit (${req.matches.length}${
           unreadCount > 0 ? `, ${unreadCount} new` : ""
         })`}
       >
-        <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap" }}>
-          {unreadCount > 0 && (
-            <Form method="post">
-              <input type="hidden" name="_action" value="mark-all-read" />
-              <button
-                type="submit"
-                style={{
-                  background: "none",
-                  border: "1px solid #c9cccf",
-                  borderRadius: 4,
-                  padding: "4px 12px",
-                  fontSize: 12,
-                  cursor: "pointer",
-                  color: "#616161",
-                }}
-              >
-                Mark all read ({unreadCount})
-              </button>
-            </Form>
-          )}
-          {req.matches.length > 0 && (
-            <Form method="post">
-              <input type="hidden" name="_action" value="decline-all" />
-              <button
-                type="submit"
-                style={{
-                  background: "none",
-                  border: "1px solid #d72c0d",
-                  borderRadius: 4,
-                  padding: "4px 12px",
-                  fontSize: 12,
-                  cursor: "pointer",
-                  color: "#d72c0d",
-                }}
-                onClick={(e) => {
-                  if (!confirm("Decline all current matches? These products won't be suggested for this request again (but can still match other requests).")) {
-                    e.preventDefault();
-                  }
-                }}
-              >
-                Decline all matches ({req.matches.length})
-              </button>
-            </Form>
-          )}
-        </div>
+        <DeclinedBanner declined={actionData?.declined} />
 
         {req.matches.length === 0 ? (
           req.matchState === "error" ? (
@@ -931,9 +1039,43 @@ export default function RequestDetailPage() {
             }}
           >
             {req.matches.map((m) => (
-              <MatchTile key={m.id} m={m} budget={req.budget} />
+              <MatchTile
+                key={m.id}
+                m={m}
+                budget={req.budget}
+                isLast={req.matches.length === 1}
+                nonDesigner={nonDesigner}
+              />
             ))}
           </div>
+        )}
+
+        {/* Kept away from everyday buttons and worded as the decision it is.
+            Only offered when there is more than one piece to turn down. */}
+        {req.matches.length > 1 && (
+          <Form method="post" style={{ marginTop: 20, textAlign: "right" }}>
+            <input type="hidden" name="_action" value="decline-all" />
+            <button
+              type="submit"
+              style={{
+                background: "none",
+                border: "none",
+                padding: 0,
+                fontSize: 13,
+                cursor: "pointer",
+                color: "#b12b18",
+                textDecoration: "underline",
+              }}
+              onClick={(e) => {
+                const msg = nonDesigner
+                  ? `Turn down all ${req.matches.length} pieces? This request then goes to the appraiser to look through estate stock. These pieces won't be suggested for it again.`
+                  : `Turn down all ${req.matches.length} pieces? These pieces won't be suggested for this request again.`;
+                if (!confirm(msg)) e.preventDefault();
+              }}
+            >
+              None of these fit
+            </button>
+          </Form>
         )}
       </s-section>
 

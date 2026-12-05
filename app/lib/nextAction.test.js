@@ -7,6 +7,7 @@ import {
   matchesSearch,
   followUpFor,
   followUpDue,
+  matchFit,
 } from "./nextAction.js";
 
 const NOW = new Date("2026-11-27T15:00:00");
@@ -135,4 +136,12 @@ test("follow-up dates", () => {
   assert.equal(d.getDate(), 28);
   assert.equal(followUpDue(d, NOW), false);
   assert.equal(followUpDue(d, new Date("2026-11-28T07:00:00")), true);
+});
+
+test("matchFit: words, never a percentage, same rule as the iPad", () => {
+  assert.equal(matchFit({ confidence: "high", score: 40 }), "Close match");
+  assert.equal(matchFit({ confidence: "medium", score: 95 }), "Possible match");
+  assert.equal(matchFit({ score: 70 }), "Close match");
+  assert.equal(matchFit({ score: 69 }), "Possible match");
+  assert.equal(matchFit({}), "Possible match");
 });

@@ -1,7 +1,8 @@
-import { useLoaderData, Form, useNavigate } from "react-router";
+import { useLoaderData, useNavigate } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { matchFit } from "../lib/nextAction.js";
 
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
@@ -24,36 +25,9 @@ export const loader = async ({ request }) => {
   return { matches, unreadCount };
 };
 
-export const action = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
-  const data = await request.formData();
-  const act = data.get("_action");
-
-  if (act === "mark-read") {
-    await prisma.match.update({
-      where: { id: String(data.get("id")) },
-      data: { read: true },
-    });
-  }
-
-  if (act === "mark-all-read") {
-    await prisma.match.updateMany({
-      where: { shop: session.shop, read: false, declined: false },
-      data: { read: true },
-    });
-  }
-
-  return null;
-};
-
-function scoreColor(score) {
-  if (score >= 70) return { bg: "#e3f1df", color: "#1a7a4a" };
-  if (score >= 40) return { bg: "#fff5e6", color: "#a85100" };
-  return { bg: "#f6f6f7", color: "#616161" };
-}
-
 function MatchCard({ m }) {
-  const { bg, color } = scoreColor(m.score);
+  const fit = matchFit(m);
+  const close = fit === "Close match";
   const navigate = useNavigate();
   return (
     <div
@@ -114,16 +88,21 @@ function MatchCard({ m }) {
           )}
           <span
             style={{
-              fontSize: 11,
-              fontWeight: 700,
+              fontSize: 12,
+              fontWeight: 600,
               padding: "2px 10px",
               borderRadius: 12,
-              background: bg,
-              color,
+              background: close ? "#e3f1df" : "#f1f2f3",
+              color: close ? "#1a7a4a" : "#4a4a4a",
             }}
           >
-            {m.score}% match
+            {fit}
           </span>
+          {m.keptAt && (
+            <span style={{ fontSize: 12, fontWeight: 700, padding: "2px 10px", borderRadius: 12, background: "#1a7a4a", color: "#fff" }}>
+              Picked to show
+            </span>
+          )}
           {m.overBudget && (
             <span
               style={{
@@ -178,27 +157,6 @@ function MatchCard({ m }) {
         <span style={{ fontSize: 11, color: "#8c9196" }}>
           {new Date(m.createdAt).toLocaleDateString()}
         </span>
-        {!m.read && (
-          <Form method="post" onClick={(e) => e.stopPropagation()}>
-            <input type="hidden" name="_action" value="mark-read" />
-            <input type="hidden" name="id" value={m.id} />
-            <button
-              type="submit"
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                background: "none",
-                border: "1px solid #c9cccf",
-                borderRadius: 4,
-                padding: "4px 12px",
-                fontSize: 12,
-                cursor: "pointer",
-                color: "#616161",
-              }}
-            >
-              Mark read
-            </button>
-          </Form>
-        )}
       </div>
     </div>
   );
@@ -208,17 +166,12 @@ export default function MatchesPage() {
   const { matches, unreadCount } = useLoaderData();
 
   return (
-    <s-page heading="Match Alerts">
-      {unreadCount > 0 && (
-        <Form method="post" style={{ display: "inline" }}>
-          <input type="hidden" name="_action" value="mark-all-read" />
-          <s-button slot="primary-action" submit>
-            Mark all read ({unreadCount})
-          </s-button>
-        </Form>
-      )}
-
-      <s-section heading={`${matches.length} matches · ${unreadCount} unread`}>
+    <s-page heading="Matches">
+      <s-section heading={`${matches.length} matches · ${unreadCount} new`}>
+        <p style={{ color: "#6d7175", marginTop: 0, fontSize: 13 }}>
+          Every piece found for an open request. Click one to open the request, where the
+          salesperson keeps it to show or turns it down.
+        </p>
         {matches.length === 0 ? (
           <p style={{ color: "#6d7175", textAlign: "center", padding: "40px 0", margin: 0 }}>
             No matches yet. Add requests and inventory will be checked automatically.

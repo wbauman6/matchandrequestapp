@@ -220,6 +220,16 @@ export function followUpFor(outcome, now = new Date()) {
   return null;
 }
 
+/**
+ * How good a match is, in words. No percentages anywhere staff look: a number
+ * invites arguing with it instead of looking at the piece. The POS extension
+ * keeps its own copy of this rule (fitInfo in Modal.jsx) — keep them in step.
+ */
+export function matchFit(m) {
+  const c = String(m?.confidence || "").toLowerCase();
+  return c === "high" || (!c && (m?.score ?? 0) >= 70) ? "Close match" : "Possible match";
+}
+
 export const DECLINE_REASONS = {
   price: "Too expensive",
   style: "Wrong style",
