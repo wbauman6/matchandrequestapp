@@ -102,6 +102,21 @@ test("accepts a genuine short description", () => {
   assert.equal(result.ok, true);
 });
 
+test("REGRESSION: a complete two-word request is accepted", () => {
+  // These were all refused as "too few words", turning real customers away.
+  for (const description of ["Tennis bracelet", "Rolex Submariner", "Pearl necklace", "14k gold chain", "Omega Seamaster", "Diamond studs"]) {
+    const result = validateSubmission({ ...good, description });
+    assert.equal(result.ok, true, `should accept: ${description}`);
+  }
+});
+
+test("a single word is still refused", () => {
+  for (const description of ["Necklaceeee", "Bracelets!!", "RolexRolex"]) {
+    const result = validateSubmission({ ...good, description });
+    assert.equal(result.ok, false, `should refuse: ${description}`);
+  }
+});
+
 test("rejects a description over the length cap", () => {
   const result = validateSubmission({ ...good, description: "ring ".repeat(500) });
   assert.equal(result.ok, false);

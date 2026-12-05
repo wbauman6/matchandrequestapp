@@ -170,8 +170,13 @@ function looksLikeJunk(text) {
   // Mostly not letters — symbol soup, digit strings, other alphabets pasted in.
   const letters = (text.match(/[a-z]/gi) || []).length;
   if (letters / text.length < 0.4) return "junk_low_letters";
-  // Fewer than three real words is not a description of anything.
-  if (words(text) < 3) return "junk_too_few_words";
+  // One real word is not a description of anything. Two is: "Tennis
+  // bracelet", "Rolex Submariner", "Pearl necklace" and "14k gold chain" are
+  // complete requests, and requiring three words refused them — real customers
+  // turned away while bots are stopped earlier by the honeypot and token. A
+  // thin request that gets through is still caught downstream: vague leads go
+  // to the salesperson as a call, spam goes to the office (requestKind.js).
+  if (words(text) < 2) return "junk_too_few_words";
   // Keyboard mashing / padding.
   if (/(.)\1{7,}/.test(text)) return "junk_repeated_characters";
   // Link spam. One link might be a legitimate "something like this: <url>".
@@ -381,6 +386,10 @@ export async function logRejection(shop, reason, detail = {}) {
   console.warn(`[customer-request] REJECTED reason=${reason} shop=${shop}${parts ? " " + parts : ""}`);
   try {
     await bumpCounter(k(`rej:${reason}`));
+    // Also count WHICH rule refused it ("validation" alone hid that a
+    // two-word request like "Tennis bracelet" was being turned away). Vercel
+    // only keeps the log line above for a short time; this survives.
+    if (detail.rule) await bumpCounter(k(`rej:${reason}:${String(detail.rule).slice(0, 40)}`));
   } catch (err) {
     console.error("[customerRequest] rejection counter unavailable:", err?.message || err);
   }
