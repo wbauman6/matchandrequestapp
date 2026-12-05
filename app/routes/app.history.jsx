@@ -86,8 +86,8 @@ export default function HistoryPage() {
       <s-section
         heading={
           showAll
-            ? `${requests.length} closed requests (all time)`
-            : `${requests.length} closed requests (last ${months} months)`
+            ? `${found.length} closed (all time)`
+            : `${found.length} closed in the last ${months} months`
         }
       >
         <div style={{ marginBottom: 12 }}>
@@ -221,7 +221,7 @@ export default function HistoryPage() {
                       <td style={{ padding: "12px 16px", fontSize: 13 }}>
                         {r.customerName}
                         {(r.customerPhone || r.customerEmail) && (
-                          <div style={{ fontSize: 12, color: "#6d7175" }}>
+                          <div style={{ fontSize: 12, color: "#6d7175", whiteSpace: "nowrap" }}>
                             {r.customerPhone || r.customerEmail}
                           </div>
                         )}
