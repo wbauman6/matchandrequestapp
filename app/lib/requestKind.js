@@ -119,6 +119,15 @@ const SPAM = [
   /\bgeneric\s+message\b/i,
   /\bi\s+(?:can|could)\s+help\s+(?:you|your\s+(?:business|store|site))\b/i,
   /\bpartnership\s+opportunit/i,
+  // Event, gifting and influencer pitches: selling exposure TO the store.
+  // (The Secret Room Events "awards season nominee lounge" pitch reached a
+  // salesperson as a customer to call back.)
+  /\bsponsorships?\b|\bsponsoring\s+(?:our|the|an?)\b/i,
+  /\bgift(?:ing)?\s+(?:bags?|suites?|lounges?)\b/i,
+  /\bnominee\s+(?:lounge|gift)/i,
+  /\b(?:influencers?|content\s+creators?|ugc)\b/i,
+  /\b(?:brand|product)\s+(?:placement|exposure|ambassadors?)\b/i,
+  /\bexposure\s+(?:through|to|for)\b.*\b(?:media|press|audience|followers)\b/i,
 ];
 
 const GROUPS = [

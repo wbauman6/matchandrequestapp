@@ -108,3 +108,27 @@ test("misspelled brands are still brands (real submissions)", () => {
 test("spam is checked before other kinds (a recruiter may mention jewelry)", () => {
   assert.equal(kind("Hi, are you hiring? I have 20 years of experience in the jewelry industry and can help your store"), KINDS.SPAM);
 });
+
+test("ACCEPTANCE: event, gifting and influencer pitches are not customers", () => {
+  // The real one that was assigned to a salesperson as a callback.
+  assert.equal(
+    kind(
+      "In connection with Hollywood Awards Season , Pre-Academy Nominee gift bags. Secret Room Events is now " +
+        "accepting brand sponsorships for our 2027 Awards Season Nominee Lounge, taking place during awards week in LA.",
+    ),
+    KINDS.SPAM,
+  );
+  assert.equal(kind("We'd love to feature your jewelry in our celebrity gifting suite"), KINDS.SPAM);
+  assert.equal(kind("I'm an influencer with 200k followers and would love to collaborate"), KINDS.SPAM);
+  assert.equal(kind("Opportunity for brand placement in our upcoming film"), KINDS.SPAM);
+});
+
+test("REGRESSION: the new pitch rules leave real jewelry requests alone", () => {
+  for (const text of [
+    "Looking for a gift for my wife, gold bracelet",
+    "Diamond tennis bracelet as a Christmas gift",
+    "Pearl studs, a gift for my daughter's graduation",
+  ]) {
+    assert.notEqual(kind(text), KINDS.SPAM, text);
+  }
+});
