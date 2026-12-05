@@ -253,10 +253,12 @@ function DetailField({ label, value }) {
 }
 
 const tileButton = {
+  width: "100%",
+  whiteSpace: "nowrap",
   flex: 1,
   borderRadius: 6,
-  padding: "8px 10px",
-  fontSize: 13,
+  padding: "10px 12px",
+  fontSize: 14,
   fontWeight: 600,
   cursor: "pointer",
 };
@@ -383,9 +385,11 @@ function MatchTile({ m, budget, isLast, nonDesigner }) {
         </div>
       )}
 
-      <div style={{ marginTop: "auto", display: "flex", gap: 8 }}>
+      {/* Stacked, full width: on a 4-across grid side-by-side buttons wrapped
+          "Keep to show" onto two lines. */}
+      <div style={{ marginTop: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
         {kept ? (
-          <Form method="post" style={{ flex: 1, display: "flex" }}>
+          <Form method="post" style={{ display: "flex" }}>
             <input type="hidden" name="_action" value="unkeep" />
             <input type="hidden" name="matchId" value={m.id} />
             <button type="submit" style={{ ...tileButton, background: "#fff", border: "1px solid #c9cccf", color: "#414547", fontWeight: 500 }}>
@@ -393,7 +397,7 @@ function MatchTile({ m, budget, isLast, nonDesigner }) {
             </button>
           </Form>
         ) : (
-          <Form method="post" style={{ flex: 1, display: "flex" }}>
+          <Form method="post" style={{ display: "flex" }}>
             <input type="hidden" name="_action" value="keep" />
             <input type="hidden" name="matchId" value={m.id} />
             <button type="submit" style={{ ...tileButton, background: "#008060", border: "none", color: "#fff" }}>
@@ -401,7 +405,7 @@ function MatchTile({ m, budget, isLast, nonDesigner }) {
             </button>
           </Form>
         )}
-        <Form method="post" style={{ flex: 1, display: "flex" }}>
+        <Form method="post" style={{ display: "flex" }}>
           <input type="hidden" name="_action" value="decline" />
           <input type="hidden" name="matchId" value={m.id} />
           <button
