@@ -96,6 +96,43 @@
       ></textarea>
     </div>
 
+    {%- if block.settings.show_photo -%}
+      {% comment %}
+        One optional photo of what they want (a screenshot, a friend's ring).
+        request-form.js shrinks it in the browser before sending, which also
+        strips the photo's location data. Staff see it; it is not used for
+        matching.
+      {% endcomment %}
+      <div class="wbj-request__field" data-wbj-photo-field>
+        <label class="wbj-request__label" for="{{ block_id }}-photo">
+          {{ block.settings.photo_label | escape }}
+          <span class="wbj-request__optional">({{ 'request_form.optional' | t }})</span>
+        </label>
+        <input
+          class="wbj-request__input wbj-request__file"
+          id="{{ block_id }}-photo"
+          name="photo"
+          type="file"
+          accept="image/*"
+          data-wbj-photo
+          {% if block.settings.photo_help != blank %}
+            aria-describedby="{{ block_id }}-photo-help"
+          {% endif %}
+        >
+        {%- if block.settings.photo_help != blank -%}
+          <p class="wbj-request__help" id="{{ block_id }}-photo-help">
+            {{- block.settings.photo_help | escape -}}
+          </p>
+        {%- endif -%}
+        <div class="wbj-request__photo-preview" data-wbj-photo-preview hidden>
+          <img alt="" data-wbj-photo-img>
+          <button type="button" class="wbj-request__photo-remove" data-wbj-photo-remove>
+            {{- 'request_form.remove_photo' | t -}}
+          </button>
+        </div>
+      </div>
+    {%- endif -%}
+
     {%- if block.settings.show_budget -%}
       <div class="wbj-request__field">
         <label class="wbj-request__label" for="{{ block_id }}-budget">
@@ -214,6 +251,24 @@
       "id": "description_placeholder",
       "label": "t:settings.description_placeholder",
       "default": "e.g. an emerald-cut diamond ring in platinum, around 1.5 carats"
+    },
+    {
+      "type": "checkbox",
+      "id": "show_photo",
+      "label": "t:settings.show_photo",
+      "default": true
+    },
+    {
+      "type": "text",
+      "id": "photo_label",
+      "label": "t:settings.photo_label",
+      "default": "Have a picture of it?"
+    },
+    {
+      "type": "text",
+      "id": "photo_help",
+      "label": "t:settings.photo_help",
+      "default": "A screenshot from online, or a photo of a piece you liked."
     },
     {
       "type": "checkbox",

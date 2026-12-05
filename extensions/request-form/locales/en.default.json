@@ -4,6 +4,8 @@
     "optional": "Optional",
     "sending": "Sending…",
     "error_generic": "Something went wrong. Please try again, or call the store and we'll help you.",
-    "error_offline": "We couldn't reach the store. Please check your connection and try again."
+    "error_offline": "We couldn't reach the store. Please check your connection and try again.",
+    "remove_photo": "Remove photo",
+    "photo_unreadable": "We couldn't read that photo. Try a screenshot or a JPEG, or send without a photo."
   }
 }

@@ -4,6 +4,7 @@ import { runMatchesForRequest } from "./matchRunner.server.js";
 import { pickNextSalesperson } from "./rotation.server.js";
 import { classifyRequest, shouldMatch, needsCallback, KINDS } from "./requestKind.js";
 import { assessLead, describeReasons } from "./leadQuality.js";
+import { parsePhoto, savePhoto } from "./requestPhoto.server.js";
 
 /**
  * Placeholder owner for requests nobody should be assigned.
@@ -44,8 +45,19 @@ import {
  * Returns { status, body } rather than a Response so the caller owns transport.
  */
 export async function intakeCustomerRequest({ shop, body, ip, admin }) {
+  // 0. Optional photo of what they want. Checked first so a bad file gets a
+  // clear message (and so a real photo can carry a short description).
+  let photo = null;
+  if (body?.photo) {
+    photo = parsePhoto(body.photo);
+    if (!photo.ok) {
+      await logRejection(shop, "validation", { field: "photo", rule: photo.reason });
+      return { status: 400, body: { ok: false, error: photo.message, field: "photo" } };
+    }
+  }
+
   // 1. Shape, junk, and honeypot — no DB writes, no AI.
-  const validated = validateSubmission(body);
+  const validated = validateSubmission(body, { hasPhoto: Boolean(photo) });
   if (!validated.ok) {
     if (validated.reason === "honeypot") {
       // Still looks like a success so a bot doesn't learn what tripped it —
@@ -197,6 +209,13 @@ export async function intakeCustomerRequest({ shop, body, ip, admin }) {
       matchState: isItem ? "pending" : "ok",
     },
   });
+
+  if (photo) {
+    // The request is saved; a failed photo write must not lose the lead.
+    await savePhoto({ shop, requestId: req.id, photo, source: "customer" }).catch((err) =>
+      console.error("[customer-request] photo save failed:", err?.message || err),
+    );
+  }
 
   console.log(
     `[customer-request] created ${req.id} (${shop}) → ${assignee ? `${assignee.email} [${assignee.tier}]` : `UNASSIGNED (${kind})`}${customerId ? " linked" : " guest"}`,

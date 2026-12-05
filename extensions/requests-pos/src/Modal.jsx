@@ -42,6 +42,37 @@ async function authHeaders(base = {}) {
 
 const money = (n) => (n == null ? null : `$${Number(n).toLocaleString()}`);
 
+// ---- Photo of what the customer wants ----
+// shopify.camera arrived with POS UI extensions 2026-01. An older POS app on
+// an iPad won't have it — then the photo buttons simply don't show.
+function cameraAvailable() {
+  try {
+    return typeof shopify !== "undefined" && typeof shopify?.camera?.takePhoto === "function";
+  } catch {
+    return false;
+  }
+}
+
+/** Open the camera. Resolves to a data: URL, or null if the person backed out. */
+async function takeRequestPhoto() {
+  try {
+    // Small enough to send quickly from the shop floor, big enough to see
+    // the detail of a piece of jewellery.
+    const photo = await shopify.camera.takePhoto({
+      facingMode: "environment",
+      maxWidth: 1280,
+      maxHeight: 1280,
+      quality: 0.75,
+    });
+    if (!photo?.base64) return null;
+    return `data:${photo.type || "image/jpeg"};base64,${photo.base64}`;
+  } catch (err) {
+    const msg = String(err?.message || err || "");
+    if (/cancel/i.test(msg)) return null;
+    throw new Error(/permission|denied/i.test(msg) ? "This iPad isn't allowed to use the camera. Check Settings → Privacy → Camera." : "The camera didn't work. Try again.");
+  }
+}
+
 // Plain words, no percentages. A number invites arguing with it instead of
 // looking at the piece.
 function fitInfo(m) {
@@ -133,6 +164,9 @@ function Modal() {
   const [detailReq, setDetailReq] = useState(null);
 
   const [form, setForm] = useState(EMPTY_FORM);
+  // The photo for a NEW request, as a data: URL until it is saved.
+  const [newPhoto, setNewPhoto] = useState(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [pickedEmail, setPickedEmail] = useState(null);
   const [assigning, setAssigning] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -281,6 +315,7 @@ function Modal() {
 
   const startNew = () => {
     setForm(EMPTY_FORM);
+    setNewPhoto(null);
     setSaveError("");
     setAssigning(false);
     clearCustomer();
@@ -534,6 +569,45 @@ function Modal() {
     }
   };
 
+  async function addPhotoToNew() {
+    setSaveError("");
+    setPhotoBusy(true);
+    try {
+      const uri = await takeRequestPhoto();
+      if (uri) setNewPhoto(uri);
+    } catch (err) {
+      setSaveError(String(err?.message || err));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  async function changeRequestPhoto(r, remove) {
+    setActionError("");
+    setPhotoBusy(true);
+    try {
+      let body = { _action: "remove-photo" };
+      if (!remove) {
+        const uri = await takeRequestPhoto();
+        if (!uri) return; // backed out of the camera
+        body = { _action: "set-photo", photo: uri };
+      }
+      const res = await fetch(`/api/pos/requests/${r.id}`, {
+        method: "POST",
+        headers: await authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) throw new Error(data.error || `Server returned ${res.status}`);
+      setDetailReq((prev) => (prev && prev.id === r.id ? { ...prev, photoUrl: data.photoUrl } : prev));
+      loadRequests();
+    } catch (err) {
+      setActionError(String(err?.message || err));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
   async function submit() {
     const me = boot.data.salesperson;
     const isAdmin = me.role === "admin";
@@ -568,12 +642,14 @@ function Modal() {
           salespersonEmail: salesperson.email,
           budget: form.budget,
           description: form.description,
+          ...(newPhoto ? { photo: newPhoto } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.error) {
         throw new Error(data.error || `Server returned ${res.status}`);
       }
+      setNewPhoto(null);
       loadRequests();
       setView("saved");
     } catch (err) {
@@ -749,6 +825,27 @@ function Modal() {
                     the old wording. */}
                 <s-text color="subdued">Looking for</s-text>
                 <s-text type="strong">{lookingFor}</s-text>
+                {r.photoUrl ? (
+                  <s-box inlineSize="260px" blockSize="260px">
+                    <s-image src={r.photoUrl} alt="What the customer wants" inlineSize="fill" objectFit="contain" />
+                  </s-box>
+                ) : null}
+                {cameraAvailable() && !sold ? (
+                  <s-stack direction="inline" gap="small">
+                    <s-button
+                      variant="secondary"
+                      loading={photoBusy}
+                      onClick={() => changeRequestPhoto(r, false)}
+                    >
+                      {r.photoUrl ? "Replace photo" : "Add a photo"}
+                    </s-button>
+                    {r.photoUrl ? (
+                      <s-button variant="secondary" disabled={photoBusy} onClick={() => changeRequestPhoto(r, true)}>
+                        Remove photo
+                      </s-button>
+                    ) : null}
+                  </s-stack>
+                ) : null}
                 {r.budget != null ? <s-text>Budget: {money(r.budget)}</s-text> : null}
                 <s-text>Salesperson: {r.salespersonName}</s-text>
 
@@ -1161,6 +1258,38 @@ function Modal() {
                 placeholder="2500"
                 onInput={(e) => updateForm("budget", e.currentTarget.value)}
               />
+
+              {/* Photo (optional) — of a piece they're wearing, or the picture
+                  on their phone. For the team to see; not used for matching. */}
+              {cameraAvailable() ? (
+                <s-stack direction="block" gap="small">
+                  <s-text>Photo (optional)</s-text>
+                  {newPhoto ? (
+                    <>
+                      <s-box inlineSize="220px" blockSize="220px">
+                        <s-image src={newPhoto} alt="Photo for this request" inlineSize="fill" objectFit="contain" />
+                      </s-box>
+                      <s-stack direction="inline" gap="small">
+                        <s-button variant="secondary" loading={photoBusy} onClick={addPhotoToNew}>
+                          Take again
+                        </s-button>
+                        <s-button variant="secondary" onClick={() => setNewPhoto(null)}>
+                          Remove photo
+                        </s-button>
+                      </s-stack>
+                    </>
+                  ) : (
+                    <>
+                      <s-text color="subdued">
+                        A piece they&apos;re wearing, or the picture on their phone.
+                      </s-text>
+                      <s-button variant="secondary" loading={photoBusy} onClick={addPhotoToNew}>
+                        Take a photo
+                      </s-button>
+                    </>
+                  )}
+                </s-stack>
+              ) : null}
 
               {/* Salesperson auto-set. Admins may reassign. */}
               {isAdmin &&

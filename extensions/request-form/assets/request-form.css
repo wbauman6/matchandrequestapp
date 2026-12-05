@@ -68,6 +68,39 @@
   min-height: 6rem;
 }
 
+.wbj-request__file {
+  padding: 0.5rem;
+}
+
+.wbj-request__photo-preview {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.wbj-request__photo-preview[hidden] {
+  display: none;
+}
+
+.wbj-request__photo-preview img {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+
+.wbj-request__photo-remove {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  color: inherit;
+}
+
 .wbj-request__help {
   margin: 0.35rem 0 0;
   font-size: 0.8125rem;

@@ -8,6 +8,7 @@ import { runMatchesForRequest, isMatchStalled, reapStalledMatches } from "../lib
 import { parseBudgetFromNotes } from "../lib/budget";
 import { workState } from "../lib/requestWork.js";
 import { matchFit, DECLINE_REASONS, GROUPS } from "../lib/nextAction.js";
+import { photoUrlFor } from "../lib/requestPhoto.server";
 
 export const loader = async ({ request, params }) => {
   const { session } = await authenticate.admin(request);
@@ -37,6 +38,7 @@ export const loader = async ({ request, params }) => {
         // Every match ever found, declined included — tells "never found
         // anything" apart from "all turned down" (see requestWork.js).
         _count: { select: { matches: true } },
+        photo: { select: { createdAt: true } },
       },
     });
 
@@ -59,6 +61,7 @@ export const loader = async ({ request, params }) => {
     nextLabel: work.nextAction.label,
     nextIsTodo: work.nextAction.group === GROUPS.DO,
     nonDesigner: work.nonDesigner,
+    photoUrl: photoUrlFor(req, session.shop),
   };
 };
 
@@ -691,7 +694,7 @@ function RefineMatching({ req }) {
 }
 
 export default function RequestDetailPage() {
-  const { req, nextLabel, nextIsTodo, nonDesigner } = useLoaderData();
+  const { req, nextLabel, nextIsTodo, nonDesigner, photoUrl } = useLoaderData();
   const actionData = useActionData();
   const unreadCount = req.matches.filter((m) => !m.read).length;
   const totalBudget = req.budget;
@@ -787,6 +790,30 @@ export default function RequestDetailPage() {
               Description
             </div>
             <div style={{ fontSize: 14, color: "#212326" }}>{req.description}</div>
+          </div>
+        )}
+
+        {photoUrl && (
+          <div style={{ marginBottom: 16 }}>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 600,
+                textTransform: "uppercase",
+                letterSpacing: "0.5px",
+                color: "#6d7175",
+                marginBottom: 6,
+              }}
+            >
+              {req.source === "customer" ? "Their photo" : "Photo"}
+            </div>
+            <a href={photoUrl} target="_blank" rel="noreferrer" title="Open full size">
+              <img
+                src={photoUrl}
+                alt="What the customer is looking for"
+                style={{ maxWidth: 320, maxHeight: 320, borderRadius: 8, border: "1px solid #e1e3e5", display: "block" }}
+              />
+            </a>
           </div>
         )}
 

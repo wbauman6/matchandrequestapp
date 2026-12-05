@@ -27,6 +27,8 @@ export const WORK_INCLUDE = {
     orderBy: { createdAt: "asc" },
   },
   _count: { select: { matches: true } },
+  // Whether the customer's reference photo exists (and its version) — never the bytes.
+  photo: { select: { createdAt: true } },
 };
 
 /**

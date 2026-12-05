@@ -3,6 +3,7 @@ import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { runMatchesForRequest } from "../lib/matchRunner.server";
 import { workState } from "../lib/requestWork.js";
+import { parsePhoto, savePhoto, photoUrlFor } from "../lib/requestPhoto.server";
 
 // Create-request endpoint for the POS UI extension. Reuses the exact same create
 // + matching path as the admin web app (app._index.jsx): create the Request row,
@@ -46,6 +47,16 @@ export const action = async ({ request }) => {
   const budgetRaw = String(body.budget ?? "").trim();
   const budget = budgetRaw ? parseFloat(budgetRaw.replace(/[^0-9.]/g, "")) : null;
 
+  // Optional photo of what the customer wants. Checked BEFORE the request is
+  // created, so a bad photo is a message on the iPad, not a half-saved request.
+  let photo = null;
+  if (body.photo) {
+    photo = parsePhoto(body.photo);
+    if (!photo.ok) {
+      return cors(Response.json({ error: photo.message }, { status: 400 }));
+    }
+  }
+
   const req = await prisma.request.create({
     data: {
       shop,
@@ -62,6 +73,13 @@ export const action = async ({ request }) => {
       matchState: "pending",
     },
   });
+
+  if (photo) {
+    // The request is already saved; losing the photo must not lose it.
+    await savePhoto({ shop, requestId: req.id, photo, source: "staff" }).catch((err) =>
+      console.error("[pos/requests] photo save failed:", err?.message || err),
+    );
+  }
 
   // Matching (semantic retrieval + AI reasoning) takes longer than a POS user
   // should wait and can exceed a normal request budget. Run it in the background
@@ -157,6 +175,8 @@ export const loader = async ({ request }) => {
       // Every match ever found, declined included. Live vs total is what tells
       // "never found anything" from "all suggestions turned down".
       _count: { select: { matches: true } },
+      // Only whether there is a photo and when it was saved — never the bytes.
+      photo: { select: { createdAt: true } },
     },
   });
 
@@ -189,6 +209,8 @@ export const loader = async ({ request }) => {
     // stop telling everyone to call someone who has already been called.
     calledAt: r.calledAt,
     description: r.description,
+    // Signed link to the customer's reference photo, or null.
+    photoUrl: photoUrlFor(r, shop),
     matchNotes: r.matchNotes,
     budget: r.budget,
     salespersonName: r.salespersonName,

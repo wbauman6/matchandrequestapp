@@ -196,3 +196,22 @@ test("nonce reuse fails open rather than blocking when the counter is unreachabl
   const token = forgeToken(Date.now() - 10_000);
   assert.deepEqual(await verifyFormToken(token), { ok: true });
 });
+
+test("with a photo attached, a short description is enough", () => {
+  const result = validateSubmission({ ...good, description: "Like this one" }, { hasPhoto: true });
+  assert.equal(result.ok, true);
+  const tiny = validateSubmission({ ...good, description: "this" }, { hasPhoto: true });
+  assert.equal(tiny.ok, true);
+});
+
+test("without a photo the same short description is still refused", () => {
+  assert.equal(validateSubmission({ ...good, description: "Like this" }).ok, false);
+});
+
+test("a photo does not let link spam through", () => {
+  const result = validateSubmission(
+    { ...good, description: "buy now http://spam.example and http://spam2.example" },
+    { hasPhoto: true },
+  );
+  assert.equal(result.ok, false);
+});

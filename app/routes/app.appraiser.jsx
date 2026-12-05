@@ -2,6 +2,7 @@ import { useLoaderData, Link, Form, useNavigation } from "react-router";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import { WORK_INCLUDE, workState } from "../lib/requestWork.js";
+import { photoUrlFor } from "../lib/requestPhoto.server";
 import { matchingSummary } from "../lib/requestSummary.js";
 import { DECLINE_REASONS } from "../lib/nextAction.js";
 
@@ -80,6 +81,9 @@ export const loader = async ({ request }) => {
     return {
       id: r.id,
       lookingFor: matchingSummary(r),
+      // The customer's picture of what they want — the most useful thing an
+      // appraiser can have when looking through the estate backlog.
+      photoUrl: photoUrlFor(r, shop),
       customerName: r.customerName,
       salespersonName: r.salespersonName,
       budget: r.budget,
@@ -218,6 +222,15 @@ export default function AppraiserPage() {
             {rows.map((r) => (
               <div key={r.id} style={{ ...card, flexDirection: "column", alignItems: "stretch" }}>
                 <div style={{ display: "flex", gap: 16, flexWrap: "wrap", alignItems: "baseline" }}>
+                  {r.photoUrl && (
+                    <a href={r.photoUrl} target="_blank" rel="noreferrer" title="Their photo — open full size">
+                      <img
+                        src={r.photoUrl}
+                        alt="What the customer wants"
+                        style={{ width: 96, height: 96, objectFit: "cover", borderRadius: 6, border: "1px solid #e1e3e5", alignSelf: "flex-start" }}
+                      />
+                    </a>
+                  )}
                   <Link
                     to={`/app/requests/${r.id}`}
                     style={{ ...link, fontWeight: 700, fontSize: 16, flex: 1, minWidth: 260 }}

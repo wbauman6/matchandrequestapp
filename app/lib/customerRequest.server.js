@@ -190,7 +190,7 @@ function looksLikeJunk(text) {
  * `{ ok: true, values }` or `{ ok: false, field, reason, message }`.
  * `message` is customer-facing and deliberately vague about bot rules.
  */
-export function validateSubmission(body) {
+export function validateSubmission(body, { hasPhoto = false } = {}) {
   const get = (k) => String(body?.[k] ?? "").trim();
 
   if (get(HONEYPOT_FIELD)) {
@@ -229,7 +229,10 @@ export function validateSubmission(body) {
   }
 
   const description = get("description");
-  if (description.length < 10 || description.length > 2000) {
+  // With a photo attached, "Like this one" is a complete request: the picture
+  // says what the words don't. The salesperson calls to fill in the rest.
+  const minLength = hasPhoto ? 2 : 10;
+  if (description.length < minLength || description.length > 2000) {
     return {
       ok: false,
       field: "description",
@@ -239,7 +242,7 @@ export function validateSubmission(body) {
     };
   }
   const junk = looksLikeJunk(description);
-  if (junk) {
+  if (junk && !(hasPhoto && junk === "junk_too_few_words")) {
     return {
       ok: false,
       field: "description",

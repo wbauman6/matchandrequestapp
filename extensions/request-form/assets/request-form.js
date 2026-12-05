@@ -19,7 +19,59 @@
     generic:
       "Something went wrong. Please try again, or call the store and we'll help you.",
     offline: "We couldn't reach the store. Please check your connection and try again.",
+    photo:
+      "We couldn't read that photo. Try a screenshot or a JPEG, or send the form without a photo.",
   };
+
+  // The photo is shrunk in the browser before it is sent: a phone photo can be
+  // 5-10 MB, which is slow on a mobile connection and more than staff need to
+  // see. Redrawing it on a canvas also drops its location data (EXIF).
+  var PHOTO_MAX_SIDE = 1280;
+  var PHOTO_MAX_CHARS = 1800000; // ~1.3 MB once decoded; the server allows 2 MB
+
+  function loadImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        resolve({ img: img, url: url });
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error("unreadable"));
+      };
+      img.src = url;
+    });
+  }
+
+  function shrinkPhoto(file) {
+    return loadImage(file).then(function (loaded) {
+      var img = loaded.img;
+      var scale = Math.min(1, PHOTO_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+      var w = Math.max(1, Math.round(img.naturalWidth * scale));
+      var h = Math.max(1, Math.round(img.naturalHeight * scale));
+      var canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      var ctx = canvas.getContext("2d");
+      // JPEG has no transparency: paint white first so a PNG screenshot with a
+      // transparent background doesn't turn black.
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(loaded.url);
+      var quality = 0.82;
+      var data = canvas.toDataURL("image/jpeg", quality);
+      while (data.length > PHOTO_MAX_CHARS && quality > 0.4) {
+        quality -= 0.15;
+        data = canvas.toDataURL("image/jpeg", quality);
+      }
+      if (data.indexOf("data:image/jpeg") !== 0 || data.length > PHOTO_MAX_CHARS) {
+        throw new Error("unreadable");
+      }
+      return data;
+    });
+  }
 
   function init(root) {
     if (root.dataset.wbjReady === "true") return;
@@ -35,6 +87,53 @@
     var buttonLabel = button.textContent;
     var tokenPromise = null;
     var submitting = false;
+
+    // ---- Optional photo ----
+    var photoInput = root.querySelector("[data-wbj-photo]");
+    var photoPreview = root.querySelector("[data-wbj-photo-preview]");
+    var photoImg = root.querySelector("[data-wbj-photo-img]");
+    var photoRemove = root.querySelector("[data-wbj-photo-remove]");
+    var photoData = null;
+    var photoPending = null;
+
+    function clearPhoto() {
+      photoData = null;
+      photoPending = null;
+      if (photoInput) photoInput.value = "";
+      if (photoPreview) photoPreview.hidden = true;
+      if (photoImg) photoImg.removeAttribute("src");
+    }
+
+    if (photoInput) {
+      photoInput.addEventListener("change", function () {
+        var file = photoInput.files && photoInput.files[0];
+        clearError();
+        photoData = null;
+        if (!file) {
+          clearPhoto();
+          return;
+        }
+        var thisPick = shrinkPhoto(file)
+          .then(function (data) {
+            if (photoPending !== thisPick) return; // a newer pick replaced it
+            photoData = data;
+            if (photoImg) photoImg.src = data;
+            if (photoPreview) photoPreview.hidden = false;
+          })
+          .catch(function () {
+            if (photoPending !== thisPick) return;
+            clearPhoto();
+            showError(MESSAGES.photo);
+          });
+        photoPending = thisPick;
+      });
+    }
+    if (photoRemove) {
+      photoRemove.addEventListener("click", function () {
+        clearPhoto();
+        if (photoInput) photoInput.focus();
+      });
+    }
 
     // Fetch a token the moment the shopper starts filling the form, not on page
     // load: the server requires a few seconds between issuing the token and
@@ -105,6 +204,7 @@
         description: value("description"),
         budget: value("budget"),
         wbj_x2: value("wbj_x2"),
+        photo: photoData || "",
       };
     }
 
@@ -154,7 +254,10 @@
       clearHoneypot();
       setBusy(true);
 
-      ensureToken()
+      // A photo still being shrunk must finish first, or it is silently lost.
+      Promise.resolve(photoPending)
+        .catch(function () {})
+        .then(ensureToken)
         .then(post)
         .then(function (result) {
           // A stale token is the one error worth retrying silently — the

@@ -4,6 +4,7 @@ import { runMatchesForRequest, isMatchStalled } from "../lib/matchRunner.server"
 import { parseBudgetFromNotes } from "../lib/budget";
 import { assessLead } from "../lib/leadQuality.js";
 import { followUpFor } from "../lib/nextAction.js";
+import { parsePhoto, savePhoto, photoUrlFor } from "../lib/requestPhoto.server";
 
 // The canned instruction intake writes on a vague lead. Once the request has
 // been rewritten it is no longer true, and left in place it would be embedded
@@ -55,6 +56,7 @@ async function shapeRequest(shop, id) {
           overBudget: true,
         },
       },
+      photo: { select: { createdAt: true } },
     },
   });
   if (!r) return null;
@@ -62,6 +64,7 @@ async function shapeRequest(shop, id) {
     id: r.id,
     customerName: r.customerName,
     description: r.description,
+    photoUrl: photoUrlFor(r, shop),
     matchNotes: r.matchNotes,
     budget: r.budget,
     salespersonName: r.salespersonName,
@@ -139,6 +142,24 @@ export const action = async ({ request, params }) => {
     });
     const shaped = await shapeRequest(shop, req.id);
     return cors(Response.json({ ok: true, request: shaped }));
+  }
+
+  // ---- Add, replace or remove the photo of what the customer wants ----
+  if (body._action === "set-photo" || body._action === "remove-photo") {
+    const owned = await prisma.request.findFirst({ where: { id: params.id, shop }, select: { id: true } });
+    if (!owned) return cors(Response.json({ error: "Request not found." }, { status: 404 }));
+    if (body._action === "remove-photo") {
+      await prisma.requestPhoto.deleteMany({ where: { requestId: owned.id, shop } });
+      return cors(Response.json({ ok: true, photoUrl: null }));
+    }
+    const photo = parsePhoto(body.photo);
+    if (!photo.ok) return cors(Response.json({ error: photo.message }, { status: 400 }));
+    await savePhoto({ shop, requestId: owned.id, photo, source: "staff" });
+    const saved = await prisma.request.findFirst({
+      where: { id: owned.id, shop },
+      select: { id: true, photo: { select: { createdAt: true } } },
+    });
+    return cors(Response.json({ ok: true, photoUrl: photoUrlFor(saved, shop) }));
   }
 
   // ---- Mark the customer as called (website submissions) ----

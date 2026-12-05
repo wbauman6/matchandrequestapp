@@ -103,6 +103,8 @@ model Request {
   matches          Match[]
   notes            Note[]
   estateSuggestions EstateSuggestion[]
+  // One reference photo of what the customer wants (staff-only, not matched on).
+  photo            RequestPhoto?
 
   @@index([shop])
   @@index([shop, itemType])
@@ -390,4 +392,23 @@ model AiBatch {
   updatedAt    DateTime  @default(now()) @updatedAt
 
   @@index([shop, status])
+}
+
+// A picture of the piece a customer wants — a screenshot from the web, a
+// friend's ring. One per request, for staff to look at; never used for
+// matching. See app/lib/requestPhoto.server.js.
+model RequestPhoto {
+  id        String   @id @default(cuid())
+  shop      String
+  requestId String   @unique
+  mimeType  String
+  // base64 (text works on every Prisma engine; Bytes does not here)
+  data      String
+  byteSize  Int
+  // "staff" (iPad) | "customer" (website form)
+  source    String
+  createdAt DateTime @default(now())
+  request   Request  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([shop])
 }

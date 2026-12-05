@@ -20,6 +20,9 @@
     "success_message": "Confirmation message",
     "advanced": "Advanced",
     "proxy_path": "App proxy path",
-    "proxy_path_info": "Must match the app proxy subpath configured for this app. Only change this if the app's proxy subpath was changed."
+    "proxy_path_info": "Must match the app proxy subpath configured for this app. Only change this if the app's proxy subpath was changed.",
+    "show_photo": "Show photo upload",
+    "photo_label": "Photo field label",
+    "photo_help": "Photo helper text"
   }
 }

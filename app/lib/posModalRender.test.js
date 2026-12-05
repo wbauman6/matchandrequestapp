@@ -181,12 +181,18 @@ globalThis.fetch = async (url, opts = {}) => {
     }
     if (b._action === "mark-seen") r.matches.forEach((x) => (x.read = true));
     if (b._action === "estate-decide") r.estate.find((e) => e.id === b.suggestionId).status = b.decision;
+    if (b._action === "set-photo") { r.photoUrl = "https://app.example.com/photos/" + r.id; return json({ ok: true, photoUrl: r.photoUrl }); }
+    if (b._action === "remove-photo") { r.photoUrl = null; return json({ ok: true, photoUrl: null }); }
     if (b.status) r.status = b.status;
     return json({ ok: true });
   }
   throw new Error(`unexpected fetch ${url}`);
 };
-globalThis.shopify = { session: { currentSession: { staffMemberId: "7", userId: "9" }, getSessionToken: async () => "t" } };
+let cameraResult = () => ({ base64: "QUJD", type: "image/jpeg" });
+globalThis.shopify = {
+  session: { currentSession: { staffMemberId: "7", userId: "9" }, getSessionToken: async () => "t" },
+  camera: { takePhoto: async () => cameraResult() },
+};
 globalThis.navigation = { navigate: async () => {} };
 
 before(async () => {
@@ -334,4 +340,35 @@ test("sold is undoable and the label says sold, not fulfilled", async () => {
   await tap("18-inch white gold cable chain", { tag: "s-clickable" });
   await tap("Not sold — reopen");
   assert.equal(db.find((r) => r.id === "chain").status, "active");
+});
+
+test("photo: add one to a request, see it, replace or remove it", async () => {
+  await tap("Add a photo");
+  const sent = calls.at(-1);
+  assert.equal(sent._action, "set-photo");
+  assert.match(sent.photo, /^data:image\/jpeg;base64,QUJD$/);
+  const img = all("s-image").find((n) => n.attrs.src === "https://app.example.com/photos/chain");
+  assert.ok(img, "the saved photo shows on the request");
+  await tap("Remove photo");
+  assert.equal(calls.at(-1)._action, "remove-photo");
+  assert.ok(!all("s-image").some((n) => String(n.attrs.src).includes("/photos/chain")), "gone after remove");
+});
+
+test("photo: backing out of the camera changes nothing and shows no error", async () => {
+  const before = calls.length;
+  cameraResult = () => { throw new Error("User cancelled"); };
+  await tap("Add a photo");
+  assert.equal(calls.length, before, "nothing sent");
+  assert.doesNotMatch(words(), /camera didn/i);
+  cameraResult = () => ({ base64: "QUJD", type: "image/jpeg" });
+});
+
+test("photo: a new request can carry one, shown before saving", async () => {
+  await tap("Back");
+  await tap("New request");
+  await tap("Take a photo");
+  assert.ok(all("s-image").some((n) => String(n.attrs.src).startsWith("data:image/jpeg")), "preview shows");
+  await tap("Remove photo");
+  assert.ok(!all("s-image").some((n) => String(n.attrs.src).startsWith("data:")), "preview removed");
+  assert.match(words(), /Take a photo/);
 });
