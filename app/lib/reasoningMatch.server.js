@@ -14,6 +14,20 @@ export function getClient() {
 
 const MODEL = "claude-sonnet-4-6";
 
+/**
+ * First pass ("which of these could fit?") for the weekly drop and the daily
+ * catch-up. Haiku, at about a third of Sonnet's price for this step.
+ *
+ * Tested on all 56 open requests (Dec 2026) with Sonnet still doing the strict
+ * double-check: 61 of 63 final matches identical; Haiku missed 1 undecided
+ * piece and suggested 4 pieces staff had already turned down (hidden anyway).
+ * Counter requests (matchRunner) stay on Sonnet — a customer standing there
+ * gets the most careful check. The double-check stays on Sonnet everywhere.
+ *
+ * To go back: set DROP_PROPOSE_MODEL=claude-sonnet-4-6 in Vercel and redeploy.
+ */
+export const DROP_MODEL = process.env.DROP_PROPOSE_MODEL || "claude-haiku-4-5";
+
 // Is this error worth retrying? Only transient conditions: rate limits,
 // overload/5xx, timeouts, network drops, and unparseable/truncated model
 // output. Permanent failures (bad key, out of credits, bad request) and the
@@ -165,7 +179,7 @@ const cached = (text) => [{ type: "text", text, cache_control: { type: "ephemera
  * half-price batch path (productQueue.server.js) so a batched judgement is
  * byte-for-byte the same question as a live one.
  */
-export function buildReasonParams({ description, notes, budget, candidates }, attempt = 0) {
+export function buildReasonParams({ description, notes, budget, candidates }, attempt = 0, { model = MODEL } = {}) {
   const list = candidates.map((p) => ({
     product_id: p.productId,
     // Normalize phrase synonyms so the product speaks the same canonical
@@ -189,7 +203,7 @@ ${JSON.stringify(list)}
 Return the JSON verdict now.`;
 
   return {
-    model: MODEL,
+    model,
     max_tokens: 8000,
     // First attempt deterministic (same request, any word order → same
     // result); retries use a small temperature so a rare malformed/
@@ -223,7 +237,7 @@ export function parseReasonReply(message, candidates) {
     .sort((a, b) => rank[a.confidence] - rank[b.confidence]);
 }
 
-export async function reasonMatches({ description, notes, budget, candidates, critical = false, reason = "" }) {
+export async function reasonMatches({ description, notes, budget, candidates, critical = false, reason = "", model = MODEL }) {
   const c = getClient();
   if (!c || !candidates?.length) return [];
   return withRetry(
@@ -231,7 +245,7 @@ export async function reasonMatches({ description, notes, budget, candidates, cr
       // Critical work (in-flight drop, live customer request) may pass the
       // soft cap; the hard ceiling still stops it. See aiBudget.server.js.
       await trackAiCall({ critical, reason });
-      const resp = await c.messages.create(buildReasonParams({ description, notes, budget, candidates }, attempt));
+      const resp = await c.messages.create(buildReasonParams({ description, notes, budget, candidates }, attempt, { model }));
       // A truncated/non-JSON reply throws here and is retried rather than
       // silently returning an empty (false "no matches") result.
       return parseReasonReply(resp, candidates);

@@ -12,6 +12,7 @@ import {
   verifyBatch,
   blendedScore,
   buildReasonParams,
+  DROP_MODEL,
   parseReasonReply,
   getClient as getAnthropic,
 } from "./reasoningMatch.server.js";
@@ -408,7 +409,13 @@ async function submitBatch(shop, pending, heldRowIds, { critical, stats }) {
     };
     requests.push({
       custom_id: p.customId,
-      params: buildReasonParams({ description: p.reasoningText, notes: p.notesText, budget: null, candidates: p.chunk }),
+      // Drop first pass on Haiku (see DROP_MODEL); the strict double-check at
+      // collection stays on Sonnet.
+      params: buildReasonParams(
+        { description: p.reasoningText, notes: p.notesText, budget: null, candidates: p.chunk },
+        0,
+        { model: DROP_MODEL },
+      ),
     });
   }
 
@@ -711,6 +718,7 @@ export async function drainProductQueue(shop, { force = false, critical = false 
               candidates: chunk,
               critical,
               reason: `drop drain ${shop}`,
+              model: DROP_MODEL,
             });
             if (matches.length > 0) {
               const cById = new Map(chunk.map((c) => [c.productId, c]));
