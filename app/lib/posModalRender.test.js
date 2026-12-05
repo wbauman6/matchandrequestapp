@@ -95,7 +95,9 @@ const words = (n = body) =>
 globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0);
 globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
 const settle = async () => {
-  for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 12));
+  // Generous: the full suite runs test files in parallel and a busy machine
+  // otherwise fails a tap check before the re-render lands (seen once in 5 runs).
+  for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 25));
 };
 async function tap(label, { within = body, tag = "s-button", nth = 0 } = {}) {
   const hits = walk(within).filter((n) => n.localName === tag && n.textContent.includes(label));
