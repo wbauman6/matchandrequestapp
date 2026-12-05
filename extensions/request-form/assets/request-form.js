@@ -23,11 +23,10 @@
       "We couldn't read that photo. Try a screenshot or a JPEG, or send the form without a photo.",
   };
 
-  // The photo is shrunk in the browser before it is sent: a phone photo can be
-  // 5-10 MB, which is slow on a mobile connection and more than staff need to
-  // see. Redrawing it on a canvas also drops its location data (EXIF).
+  // Photos are shrunk here before sending (a phone photo is 5-10 MB); the
+  // canvas redraw also drops location data.
   var PHOTO_MAX_SIDE = 1280;
-  var PHOTO_MAX_CHARS = 1800000; // ~1.3 MB once decoded; the server allows 2 MB
+  var PHOTO_MAX_CHARS = 1800000; // server cap is 2 MB
 
   function loadImage(file) {
     return new Promise(function (resolve, reject) {
@@ -54,8 +53,7 @@
       canvas.width = w;
       canvas.height = h;
       var ctx = canvas.getContext("2d");
-      // JPEG has no transparency: paint white first so a PNG screenshot with a
-      // transparent background doesn't turn black.
+      // White first: a transparent PNG would otherwise turn black as JPEG.
       ctx.fillStyle = "#fff";
       ctx.fillRect(0, 0, w, h);
       ctx.drawImage(img, 0, 0, w, h);
@@ -115,7 +113,7 @@
         }
         var thisPick = shrinkPhoto(file)
           .then(function (data) {
-            if (photoPending !== thisPick) return; // a newer pick replaced it
+            if (photoPending !== thisPick) return; // superseded
             photoData = data;
             if (photoImg) photoImg.src = data;
             if (photoPreview) photoPreview.hidden = false;
@@ -254,7 +252,7 @@
       clearHoneypot();
       setBusy(true);
 
-      // A photo still being shrunk must finish first, or it is silently lost.
+      // Wait for a photo still being shrunk, or it is lost.
       Promise.resolve(photoPending)
         .catch(function () {})
         .then(ensureToken)
