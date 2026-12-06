@@ -189,8 +189,8 @@ export default function GuidePage() {
           answer. Only pieces the salesperson wants go to Ready to appraise.
         </P>
         <P>
-          The <B>Problems</B> filter on the Requests page shows anything that failed to
-          run. It is normally empty; if it isn&apos;t, something needs attention.
+          The <B>Searches that failed</B> filter shows requests whose own search
+          failed. Check <B>Drops</B> separately for inventory-run reports.
         </P>
       </s-section>
     </s-page>

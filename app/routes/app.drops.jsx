@@ -68,10 +68,10 @@ function RunCard({ r }) {
         <Stat label="Embedded" value={r.productsEmbedded} />
         <Stat label="Embed fails" value={r.embedFailures} warn={r.embedFailures > 0} />
         <Stat label="Requests" value={r.activeRequests} />
-        <Stat label="Evals done" value={`${r.evalsCompleted}/${r.evalsAttempted}`} />
-        <Stat label="Eval errors" value={r.evalErrors} warn={r.evalErrors > 0} />
+        <Stat label="Checks done" value={`${r.evalsCompleted}/${r.evalsAttempted}`} />
+        <Stat label="Check errors" value={r.evalErrors} warn={r.evalErrors > 0} />
         <Stat label="New matches" value={r.matchesCreated} />
-        <Stat label="Queue left" value={r.queueRemaining} warn={r.queueRemaining > 0} />
+        <Stat label="Left at the end of this run" value={r.queueRemaining} warn={r.queueRemaining > 0} />
       </div>
       {failures.length > 0 && (
         <div style={{ marginTop: 12, background: "#fdf3f1", borderRadius: 6, padding: "8px 12px" }}>

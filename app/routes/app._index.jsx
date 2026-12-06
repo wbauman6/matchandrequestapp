@@ -748,7 +748,7 @@ export default function RequestsPage() {
     ["waiting", "Waiting for inventory", counts.waiting],
     ["appraiser", "With appraiser", counts.appraiser],
     ["office", "Office enquiries", counts.office],
-    ["problems", "Problems", counts.problems],
+    ["problems", "Searches that failed", counts.problems],
   ];
   const searching = search.trim().length > 0;
   // A search looks across every list, whichever chip is selected.
@@ -762,7 +762,7 @@ export default function RequestsPage() {
     waiting: "Nothing is waiting on inventory.",
     appraiser: "Nothing is with the appraiser. A request goes there once a salesperson has turned down every piece we suggested.",
     office: "No service enquiries, questions or spam waiting.",
-    problems: "Nothing is stuck \u2014 all matching ran cleanly.",
+    problems: "No request searches have failed.",
   };
 
   const selectedSp = salespeople.find((s) => s.id === salespersonId);
