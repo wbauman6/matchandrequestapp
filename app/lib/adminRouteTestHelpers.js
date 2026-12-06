@@ -46,6 +46,18 @@ export async function loadAdminRoute(file, fixtures = {}, serverModules = {}) {
   return import(pathToFileURL(output).href);
 }
 
+export const ADMIN_INDEX_IO = {
+  "matchRunner.server": "export const runMatchesForRequest = () => { throw new Error('Matching is forbidden in this test'); };",
+  "customerRequest.server": "export const intakeStatsToday = async () => null;",
+};
+
+export function homeLoaderData(requests = []) {
+  return {
+    requests, salespeople: [], intake: null,
+    counts: { all: requests.length, callbacks: 0, review: 0, waiting: 0, appraiser: 0, office: 0, problems: 0 },
+  };
+}
+
 export function renderAdminRoute(Component, loaderData, actionData) {
   const router = createMemoryRouter([{ id: "page", path: "*", Component }], {
     initialEntries: ["/app"],

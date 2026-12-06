@@ -100,10 +100,6 @@ export const action = async ({ request }) => {
     return { created: true };
   }
 
-  if (act === "delete") {
-    await prisma.request.delete({ where: { id: String(data.get("id")) } });
-  }
-
   if (act === "pin") {
     const r = await prisma.request.findUnique({ where: { id: String(data.get("id")) } });
     await prisma.request.update({ where: { id: r.id }, data: { pinned: !r.pinned } });
@@ -319,8 +315,7 @@ function RequestRow({ r, salespeople = [] }) {
       <td style={{ padding: "12px 16px", whiteSpace: "nowrap" }}>
         <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
           {/* Only the action this row actually needs is a button. Everything
-              occasional lives under More, so a mis-click on Delete is not
-              sitting next to the thing done ten times a day. */}
+              occasional lives under More. Closing keeps the request in History. */}
           {(r.source === "customer" || kind === "vague") && (
             <Form method="post">
               <input type="hidden" name="_action" value="mark-called" />
@@ -384,19 +379,7 @@ function RequestRow({ r, salespeople = [] }) {
                   Archive
                 </button>
               </Form>
-              <Form method="post">
-                <input type="hidden" name="_action" value="delete" />
-                <input type="hidden" name="id" value={r.id} />
-                <button
-                  type="submit"
-                  style={{ ...menuBtn, color: "#d72c0d" }}
-                  onClick={(e) => {
-                    if (!confirm("Delete this request and all its matches? This cannot be undone — Archive hides it instead.")) e.preventDefault();
-                  }}
-                >
-                  Delete
-                </button>
-              </Form>
+
             </div>
           </details>
         </div>

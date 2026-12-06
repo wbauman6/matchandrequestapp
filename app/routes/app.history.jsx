@@ -53,10 +53,6 @@ export const action = async ({ request }) => {
     await prisma.request.updateMany({ where, data: { status: "active" } });
   }
 
-  if (data.get("_action") === "delete") {
-    await prisma.request.deleteMany({ where });
-  }
-
   return null;
 };
 
@@ -264,25 +260,7 @@ export default function HistoryPage() {
                               Reopen
                             </button>
                           </Form>
-                          <Form method="post">
-                            <input type="hidden" name="_action" value="delete" />
-                            <input type="hidden" name="id" value={r.id} />
-                            <button
-                              type="submit"
-                              style={{
-                                background: "none",
-                                border: "none",
-                                cursor: "pointer",
-                                fontSize: 12,
-                                color: "#d72c0d",
-                              }}
-                              onClick={(e) => {
-                                if (!confirm("Permanently delete this request?")) e.preventDefault();
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </Form>
+
                         </div>
                       </td>
                     </tr>
