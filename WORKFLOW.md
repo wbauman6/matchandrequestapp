@@ -107,6 +107,10 @@ newton"), and those are exactly the cases that break.
 
 ## Things that look like bugs but are not
 
+- **Matches do not need owner approval.** All suggested pieces go directly to
+  the salesperson, who decides Keep to show / Not a fit. The retired `/app/review`
+  URL redirects to Matches and has no action; `needsReview` is retained as matcher
+  metadata, not a gate on what the salesperson sees.
 - **Fork `vite dev` returns 500 `Detected an empty appUrl configuration`.**
   Correct: the fork has no Shopify app config. It cannot be run locally
   without linking it to a *new* dev app.

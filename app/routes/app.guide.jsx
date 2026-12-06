@@ -175,6 +175,10 @@ export default function GuidePage() {
 
       <s-section heading="For whoever runs the shop">
         <P>
+          <B>Matches</B> shows the pieces found for each request. The salesperson
+          decides <B>Keep to show</B> or <B>Not a fit</B>; no owner approval is needed first.
+        </P>
+        <P>
           <B>Settings</B> controls who is in the rotation, which days alert emails go out,
           how fussy matching should be, and when new stock is checked.
         </P>
