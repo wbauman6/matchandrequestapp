@@ -59,10 +59,10 @@ export const loader = async ({ request }) => {
           orderBy: { createdAt: "desc" },
         })
       : [],
-    // Pieces sales has said yes to. Shown even if the request has since left
-    // the list above (e.g. a new stock match arrived) — a yes is a yes.
+    // Approved pieces stay here when new stock matches arrive, but finished
+    // customer requests are no longer appraisal work.
     prisma.estateSuggestion.findMany({
-      where: { shop, status: "approved" },
+      where: { shop, status: "approved", request: { status: { in: ["active", "pending"] } } },
       include: {
         request: {
           select: { id: true, customerName: true, description: true, matchNotes: true, salespersonName: true, budget: true },

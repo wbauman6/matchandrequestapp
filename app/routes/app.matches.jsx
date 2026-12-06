@@ -7,7 +7,7 @@ import { matchFit } from "../lib/nextAction.js";
 export const loader = async ({ request }) => {
   const { session } = await authenticate.admin(request);
   const matches = await prisma.match.findMany({
-    where: { shop: session.shop, declined: false },
+    where: { shop: session.shop, declined: false, request: { status: { in: ["active", "pending"] } } },
     include: {
       request: {
         select: {
