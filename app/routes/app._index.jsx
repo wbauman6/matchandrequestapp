@@ -191,7 +191,8 @@ function RequestRow({ r, salespeople = [] }) {
   const live = r.work.liveMatches;
   const kind = r.requestKind || "item";
   const owned = kind === "item" || kind === "vague";
-  const needsCall = CALL_KEYS.includes(na.key) || (r.source === "customer" && !r.calledAt);
+  const nextKey = na.key;
+  const needsCall = CALL_KEYS.includes(nextKey);
   return (
     <tr style={{ borderBottom: "1px solid #e1e3e5", verticalAlign: "top" }}>
       {/* What they want leads the row. It is what staff remember a request by,
@@ -316,7 +317,7 @@ function RequestRow({ r, salespeople = [] }) {
         <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
           {/* Only the action this row actually needs is a button. Everything
               occasional lives under More. Closing keeps the request in History. */}
-          {(r.source === "customer" || kind === "vague") && (
+          {owned && !["sold", "archived"].includes(nextKey) && (needsCall || r.calledAt) && (
             <Form method="post">
               <input type="hidden" name="_action" value="mark-called" />
               <input type="hidden" name="id" value={r.id} />
