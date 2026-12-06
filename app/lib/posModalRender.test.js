@@ -142,7 +142,8 @@ function shape(r) {
     liveMatches: live.length, totalMatches: live.length + r.declined,
     unreadMatches: live.filter((m) => !m.read).length, keptMatches: live.filter((m) => m.keptAt).length,
     pendingEstate: r.estate.filter((e) => e.status === "suggested").length,
-    approvedEstate: r.estate.filter((e) => e.status === "approved").length, nonDesigner: r.nonDesigner,
+    approvedEstate: r.estate.filter((e) => e.status === "approved").length,
+    appraisedEstate: r.estate.filter((e) => e.status === "appraised").length, nonDesigner: r.nonDesigner,
   };
   return {
     ...r, requestKind: r.requestKind || "item", matchCount: live.length, unreadCount: counts.unreadMatches,
@@ -330,6 +331,16 @@ test("estate piece: salesperson says yes before anything is appraised", async ()
   await tap("Yes, please appraise");
   assert.deepEqual([calls.at(-1)._action, calls.at(-1).decision], ["estate-decide", "approved"]);
   assert.match(words(), /Estate piece being appraised/);
+});
+
+test("an appraised piece shows the server's ready-to-show step on POS", async () => {
+  db.find((r) => r.id === "chain").estate[0].status = "appraised";
+  await tap("Back");
+  await tap("Refresh list");
+  assert.match(all("s-clickable")[0].textContent, /Estate piece is ready — show the customer/);
+  await tap("18-inch white gold cable chain", { tag: "s-clickable" });
+  assert.match(words(), /Next: Estate piece is ready — show the customer/);
+  assert.doesNotMatch(words(), /Estate piece being appraised|With appraiser — checking estate stock/);
 });
 
 test("sold is undoable and the label says sold, not fulfilled", async () => {

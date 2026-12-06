@@ -22,7 +22,7 @@ export const WORK_INCLUDE = {
     select: { id: true, read: true, keptAt: true },
   },
   estateSuggestions: {
-    where: { status: { in: ["suggested", "approved"] } },
+    where: { status: { in: ["suggested", "approved", "appraised"] } },
     select: { id: true, status: true, location: true, note: true, createdAt: true },
     orderBy: { createdAt: "asc" },
   },
@@ -50,6 +50,7 @@ export function workState(r, now = new Date()) {
     keptMatches: live.filter((m) => m.keptAt).length,
     pendingEstate: estate.filter((e) => e.status === "suggested").length,
     approvedEstate: estate.filter((e) => e.status === "approved").length,
+    appraisedEstate: estate.filter((e) => e.status === "appraised").length,
     nonDesigner: isNonDesigner(r),
   };
   const input = {

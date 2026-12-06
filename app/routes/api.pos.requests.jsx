@@ -168,7 +168,7 @@ export const loader = async ({ request }) => {
       },
       // Estate pieces the appraiser has put forward for this request.
       estateSuggestions: {
-        where: { status: { in: ["suggested", "approved"] } },
+        where: { status: { in: ["suggested", "approved", "appraised"] } },
         select: { id: true, status: true, location: true, note: true, createdAt: true },
         orderBy: { createdAt: "asc" },
       },

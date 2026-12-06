@@ -138,6 +138,32 @@ test("follow-up dates", () => {
   assert.equal(followUpDue(d, new Date("2026-11-28T07:00:00")), true);
 });
 
+test("appraised estate pieces are ready to show at rank 4", () => {
+  const a = act({ appraisedEstate: 1, totalMatches: 3, liveMatches: 0 });
+  assert.equal(a.key, "estateReady");
+  assert.equal(a.group, "do");
+  assert.equal(a.rank, 4);
+  assert.equal(a.label, "Estate piece is ready — show the customer");
+});
+
+test("estate work in progress or ready never returns to estate searching", () => {
+  for (const field of ["pendingEstate", "approvedEstate", "appraisedEstate"]) {
+    assert.equal(appraiserReady({ ...base, totalMatches: 3, liveMatches: 0, [field]: 1 }), false, field);
+  }
+});
+
+test("finished requests with an appraised piece stay sold/archived", () => {
+  for (const [status, key] of [["fulfilled", "sold"], ["archived", "archived"]]) {
+    const a = act({ status, appraisedEstate: 1, totalMatches: 3, liveMatches: 0 });
+    assert.equal(a.key, key);
+    assert.equal(a.group, "done");
+  }
+});
+
+test("due callbacks keep priority over appraised pieces", () => {
+  assert.equal(act({ appraisedEstate: 1, followUpAt: yesterday }).key, "followUp");
+});
+
 test("matchFit: words, never a percentage, same rule as the iPad", () => {
   assert.equal(matchFit({ confidence: "high", score: 40 }), "Close match");
   assert.equal(matchFit({ confidence: "medium", score: 95 }), "Possible match");

@@ -32,7 +32,7 @@ export const loader = async ({ request, params }) => {
         },
         // Estate pieces the appraiser has put forward for this request.
         estateSuggestions: {
-          where: { status: { in: ["suggested", "approved"] } },
+          where: { status: { in: ["suggested", "approved", "appraised"] } },
           orderBy: { createdAt: "asc" },
         },
         // Every match ever found, declined included — tells "never found
@@ -890,8 +890,8 @@ export default function RequestDetailPage() {
       {(req.estateSuggestions || []).length > 0 && (
         <s-section heading="Estate pieces from the appraiser">
           <p style={{ color: "#6d7175", marginTop: 0, fontSize: 13 }}>
-            The appraiser spotted these in the estate backlog. They have not been appraised.
-            Have a look and say whether it is worth appraising for this customer.
+            The appraiser found these in the estate backlog. Each piece&apos;s
+            location and appraisal status are shown below.
           </p>
           <div style={{ display: "grid", gap: 10 }}>
             {req.estateSuggestions.map((e) => (
@@ -912,9 +912,9 @@ export default function RequestDetailPage() {
                   <div style={{ fontWeight: 600 }}>{e.location}</div>
                   {e.note && <div style={{ fontSize: 13, color: "#6d7175" }}>{e.note}</div>}
                 </div>
-                {e.status === "approved" ? (
+                {e.status === "approved" || e.status === "appraised" ? (
                   <span style={{ fontSize: 13, color: "#1a7a4a", fontWeight: 600 }}>
-                    Approved — being appraised
+                    {e.status === "appraised" ? "Appraised — ready to show" : "Approved — being appraised"}
                   </span>
                 ) : (
                   <Form method="post" style={{ display: "flex", gap: 8 }}>

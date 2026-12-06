@@ -53,10 +53,11 @@ function shortDate(d) {
  * A new match arriving later makes liveMatches > 0 again, which takes the
  * request back off the appraiser's list with no extra bookkeeping.
  */
-export function appraiserReady({ status, requestKind, nonDesigner, liveMatches, totalMatches }) {
+export function appraiserReady({ status, requestKind, nonDesigner, liveMatches, totalMatches, pendingEstate = 0, approvedEstate = 0, appraisedEstate = 0 }) {
   if (status !== "active" && status !== "pending") return false;
   if ((requestKind || "item") !== "item") return false;
   if (!nonDesigner) return false;
+  if (pendingEstate > 0 || approvedEstate > 0 || appraisedEstate > 0) return false;
   return totalMatches > 0 && liveMatches === 0;
 }
 
@@ -75,6 +76,7 @@ export function appraiserReady({ status, requestKind, nonDesigner, liveMatches, 
  * @param {number} [r.keptMatches]     live matches marked "keep to show"
  * @param {number} [r.pendingEstate]   estate pieces awaiting a yes/no from sales
  * @param {number} [r.approvedEstate]  estate pieces approved, being appraised
+ * @param {number} [r.appraisedEstate] estate pieces ready to show the customer
  * @param {boolean} [r.nonDesigner]
  * @returns {{ key: string, group: string, rank: number, label: string }}
  */
@@ -130,6 +132,9 @@ export function nextAction(r, now = new Date()) {
   }
 
   // 4. A piece was picked but the request is still open.
+  if ((r.appraisedEstate || 0) > 0) {
+    return { key: "estateReady", group: GROUPS.DO, rank: 4, label: "Estate piece is ready — show the customer" };
+  }
   if (kept > 0) {
     return {
       key: "show",

@@ -11,7 +11,7 @@ import { matchesSearch } from "../lib/nextAction.js";
 
 // Next-action keys that mean "a salesperson needs to pick up the phone".
 const CALL_KEYS = ["followUp", "call", "callDetails", "needsRewrite"];
-const REVIEW_KEYS = ["estate", "newMatches", "show", "decide"];
+const REVIEW_KEYS = ["estate", "estateReady", "newMatches", "show", "decide"];
 const APPRAISER_KEYS = ["appraiser", "appraising"];
 
 // Which single list a request belongs on. Every open request lands in exactly
