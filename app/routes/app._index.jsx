@@ -101,8 +101,11 @@ export const action = async ({ request }) => {
   }
 
   if (act === "pin") {
-    const r = await prisma.request.findUnique({ where: { id: String(data.get("id")) } });
-    await prisma.request.update({ where: { id: r.id }, data: { pinned: !r.pinned } });
+    // Scoped to this shop: an id alone must never reach another store's row.
+    const r = await prisma.request.findFirst({ where: { id: String(data.get("id") || ""), shop } });
+    if (r) {
+      await prisma.request.updateMany({ where: { id: r.id, shop }, data: { pinned: !r.pinned } });
+    }
   }
 
   // Record that a salesperson actually phoned a website customer. Reversible:
@@ -149,10 +152,13 @@ export const action = async ({ request }) => {
   }
 
   if (act === "status") {
-    await prisma.request.update({
-      where: { id: String(data.get("id")) },
-      data: { status: String(data.get("status")) },
-    });
+    const status = String(data.get("status"));
+    if (["active", "fulfilled", "archived"].includes(status)) {
+      await prisma.request.updateMany({
+        where: { id: String(data.get("id") || ""), shop },
+        data: { status },
+      });
+    }
   }
 
   return null;

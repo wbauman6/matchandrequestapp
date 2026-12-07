@@ -207,7 +207,7 @@ export const action = async ({ request, params }) => {
       });
 
       if (notifyStaff && process.env.RESEND_API_KEY) {
-        const req = await prisma.request.findUnique({ where: { id: params.id } });
+        const req = await prisma.request.findFirst({ where: { id: params.id, shop: session.shop } });
         if (req) {
           sendNoteEmail({
             salespersonName: req.salespersonName,
